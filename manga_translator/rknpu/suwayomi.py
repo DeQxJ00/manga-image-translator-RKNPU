@@ -35,6 +35,8 @@ class Profile(BaseModel):
     direction: Literal["auto", "horizontal", "vertical"] = "auto"
     pre_scale: Scale | Literal["off"] = "off"
     restore: bool = True
+    page_parallel: bool = True
+    batch_limit: int = Field(18, ge=1, le=100)
     upscaler: Scale = "waifu2x"
     size_match: Literal["all", "any"] = "all"
     min_width: int | None = Field(None, ge=1)
@@ -93,7 +95,8 @@ def public(data):
         host = socket.gethostbyname(socket.gethostname())
     except OSError:
         host = None
-    return dict(profile=Profile(**data.get("suwayomi", {})).model_dump(), container_ip=host)
+    return dict(profile=Profile(**data.get("suwayomi", {})).model_dump(), container_ip=host,
+                chapter_providers=list(settings.CHAT))
 
 
 def validate_profile(payload):

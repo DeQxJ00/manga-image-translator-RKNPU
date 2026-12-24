@@ -71,6 +71,117 @@ class ResidentTests(unittest.TestCase):
             runtime.sessions.reset(token)
 
 
+class ChapterTests(unittest.TestCase):
+    def test_chapter_limits_and_order(self):
+        import io
+        import zipfile
+        from fastapi import HTTPException
+        from manga_translator.rknpu import chapter
+        self.assertEqual(chapter.Profile().batch_limit, 18)
+        for size in (0, 101):
+            with self.assertRaises(ValueError):
+                chapter.Profile(batch_limit=size)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("10.png", b"B")
+            z.writestr("__MACOSX/._1.png", b"ignored")
+            z.writestr("2.jpg", b"A")
+        self.assertEqual(chapter.unpack(buf.getvalue()), [b"A", b"B"])
+        with patch.object(chapter, "MAX_BODY", 1), self.assertRaises(HTTPException) as err:
+            chapter.unpack(buf.getvalue())
+        self.assertEqual(err.exception.status_code, 413)
+
+    def test_chapter_total_only(self):
+        import io
+        from fastapi import HTTPException
+        from PIL import Image
+        from manga_translator.rknpu import web
+        buf = io.BytesIO()
+        Image.new("RGB", (9, 7)).save(buf, "PNG")
+        with patch.object(web, "MAX_BYTES", 10), patch.object(web, "MAX_PIXELS", 10):
+            web.validate(buf.getvalue(), chapter=True)
+            with self.assertRaises(HTTPException):
+                web.validate(buf.getvalue())
+
+    def test_chapter_groups(self):
+        import asyncio
+        import io
+        import tempfile
+        import zipfile
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from PIL import Image
+        from manga_translator.utils.generic import Context
+        from manga_translator.rknpu import chapter
+
+        buf = io.BytesIO()
+        Image.new("RGB", (10, 10)).save(buf, "PNG")
+        pages = [buf.getvalue()] * 40
+        contexts = [Context(text_regions=[SimpleNamespace(text=str(i))]) for i in range(40)]
+        engine = SimpleNamespace(_translate_until_translation=AsyncMock(side_effect=contexts))
+        out = io.BytesIO()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                chapter, "translate_once", side_effect=lambda profile, source: source) as call:
+            counts = asyncio.run(chapter.process(engine, pages, chapter.Profile(), tmp, out))
+            self.assertEqual(counts, (40, 3))
+            groups = [c.args[1] for c in call.await_args_list]
+            self.assertEqual([len(g) for g in groups], [18, 18, 4])
+            self.assertEqual([next(iter(g)) for g in groups], ["1.1", "19.1", "37.1"])
+        with zipfile.ZipFile(out) as z:
+            self.assertEqual(z.namelist(), [f"{i:04d}.png" for i in range(1, 41)])
+
+    def test_chapter_id_validation(self):
+        from manga_translator.rknpu.chapter import parse_reply
+        source = {"1.1": "a", "3.1": "b"}
+        result = parse_reply('{"3.1":"B","1.1":"A"}', source)
+        self.assertEqual([result[k] for k in source], ["A", "B"])
+        for bad in ('{}', '{"1.1":"a","1.1":"b","3.1":"c"}', '{"1.1":"A","3.1":""}',
+                    '{"1.1":"A","2.1":"B"}', '[]'):
+            with self.assertRaises(ValueError):
+                parse_reply(bad, source)
+
+    def test_chapter_single_request(self):
+        import asyncio
+        import io
+        import tempfile
+        import zipfile
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from PIL import Image
+        from manga_translator.utils.generic import Context
+        from manga_translator.rknpu import chapter
+
+        pages, contexts = [], []
+        for text in ("a", "", "b"):
+            buf = io.BytesIO()
+            Image.new("RGB", (20, 20)).save(buf, "PNG")
+            pages.append(buf.getvalue())
+            contexts.append(Context(text_regions=[SimpleNamespace(text=text)] if text else [],
+                                    img_rgb=np.zeros((20, 20, 3), dtype=np.uint8)))
+        seen = []
+
+        async def finish(ctx, cfg):
+            self.assertFalse(cfg.translator.enable_post_translation_check)
+            seen.append(ctx.text_regions[0].translation)
+            self.assertEqual(ctx.img_rgb.shape, (20, 20, 3))
+            ctx.result = ctx.input
+            return ctx
+
+        engine = SimpleNamespace(
+            _translate_until_translation=AsyncMock(side_effect=contexts),
+            _apply_post_translation_processing=AsyncMock(side_effect=lambda ctx, cfg: ctx.text_regions),
+            _complete_translation_pipeline=finish)
+        out = io.BytesIO()
+        profile = chapter.Profile()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                chapter, "translate_once", return_value={"3.1": "B", "1.1": "A"}) as call:
+            asyncio.run(chapter.process(engine, pages, profile, tmp, out))
+            call.assert_awaited_once_with(profile, {"1.1": "a", "3.1": "b"})
+        self.assertEqual(seen, ["A", "B"])
+        with zipfile.ZipFile(out) as z:
+            self.assertEqual(z.namelist(), ["0001.png", "0002.png", "0003.png"])
+
+
 class BackendTest(unittest.TestCase):
     def test_settings_secrets_and_proxy(self):
         from tempfile import TemporaryDirectory
@@ -418,6 +529,10 @@ class WebTests(unittest.TestCase):
 
     def test_upscale_ranges(self):
         from manga_translator.rknpu.suwayomi import Profile
+        for pre in (False, True):
+            self.assertTrue(Profile().matches_size(1200, 1500, pre=pre))
+            self.assertFalse(Profile().matches_size(1201, 1500, pre=pre))
+            self.assertTrue(Profile(max_width=None, pre_max_width=None).matches_size(1201, 1500, pre=pre))
         for mode in ("all", "any"):
             self.assertTrue(Profile(size_match=mode).matches_size(9, 7))
             self.assertFalse(Profile(size_match=mode, max_width=None, min_height=8).matches_size(9, 7))
@@ -491,7 +606,3 @@ class WebTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-        for pre in (False, True):
-            self.assertTrue(Profile().matches_size(1200, 1500, pre=pre))
-            self.assertFalse(Profile().matches_size(1201, 1500, pre=pre))
-            self.assertTrue(Profile(max_width=None, pre_max_width=None).matches_size(1201, 1500, pre=pre))
