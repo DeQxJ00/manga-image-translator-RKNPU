@@ -8,7 +8,7 @@ import cv2
 from fastapi.responses import JSONResponse
 from manga_translator import MangaTranslator
 from server.main import app, executor_instances, RESULT_ROOT
-from . import settings, admin
+from . import settings, admin, suwayomi
 from .report import Report, active, save_report
 
 
@@ -113,6 +113,7 @@ class BoardExecutor:
 executor = BoardExecutor()
 executor_instances.register(executor)
 admin.mount(app, executor)
+suwayomi.mount(app, executor)
 
 
 @app.middleware("http")

@@ -330,6 +330,92 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WebTests(unittest.TestCase):
+    def test_suwayomi_profile(self):
+        from manga_translator.rknpu.suwayomi import Profile, validate_profile
+        conf = Profile(pre_scale="video", upscaler="manga").translation()
+        self.assertEqual(conf.translator.target_lang, "CHS")
+        self.assertEqual(conf.upscale.upscale_ratio, 4)
+        self.assertTrue(conf.upscale.revert_upscaling)
+        self.assertEqual(conf.inpainter.inpainter.value, "lama_large")
+        for invalid in ({"upscaler": "off"}, {"translator": "none"}, {"key": "not-stored"},
+                        {"font": "../font"}, {"sd_steps": 20}):
+            with self.assertRaises(ValueError):
+                validate_profile(invalid)
+
+    def test_translation_size_rules(self):
+        from manga_translator.rknpu.suwayomi import Profile
+        p = Profile(pre_scale="waifu2x", pre_max_width=650, pre_min_height=924, max_width=400)
+        self.assertEqual(p.translation((650, 924)).upscale.upscale_ratio, 2)
+        self.assertFalse(p.matches_size(650, 924))
+        self.assertIsNone(p.translation((651, 924)).upscale.upscale_ratio)
+        p.pre_size_match = "any"
+        self.assertEqual(p.translation((651, 924)).upscale.upscale_ratio, 2)
+        self.assertIsNone(p.translation((651, 923)).upscale.upscale_ratio)
+        with self.assertRaises(ValueError):
+            Profile(pre_max_height=1, pre_min_height=2)
+
+    def test_upscale_ranges(self):
+        from manga_translator.rknpu.suwayomi import Profile
+        for mode in ("all", "any"):
+            self.assertTrue(Profile(size_match=mode).matches_size(9, 7))
+            self.assertFalse(Profile(size_match=mode, min_height=8).matches_size(9, 7))
+            rule = Profile(size_match=mode, min_width=9, max_width=9, max_height=7)
+            self.assertTrue(rule.matches_size(9, 7))
+            self.assertEqual(rule.matches_size(9, 8), mode == "any")
+            self.assertFalse(rule.matches_size(8, 8))
+        with self.assertRaises(ValueError):
+            Profile(min_width=9, max_width=8)
+
+    def test_suwayomi_image_api(self):
+        import io
+        from types import SimpleNamespace
+        from concurrent.futures import ThreadPoolExecutor
+        from fastapi import FastAPI
+        import asyncio
+        from fastapi import UploadFile
+        from PIL import Image
+        from unittest.mock import AsyncMock
+        from manga_translator.rknpu import suwayomi, settings
+
+        app = FastAPI()
+        buf = io.BytesIO()
+        Image.new("RGB", (9, 7)).save(buf, "JPEG")
+        raw = buf.getvalue()
+        def post(path):
+            endpoint = next(r.endpoint for r in app.routes if r.path == path)
+            req = SimpleNamespace(url=SimpleNamespace(path=path))
+            return asyncio.run(endpoint(req, UploadFile(io.BytesIO(raw), filename="page.jpg")))
+
+        with ThreadPoolExecutor(1) as pool, patch.object(settings, "read", return_value={"suwayomi": {}}), \
+                patch.object(settings, "configured", return_value=True), \
+                patch.object(suwayomi.upscale, "upscale") as enlarge:
+            translate = AsyncMock()
+            helpers = SimpleNamespace(get_ctx=translate, to_pil_image=AsyncMock(return_value=Image.open(io.BytesIO(raw))))
+            with patch.dict("sys.modules", {"server.request_extraction": helpers}):
+                suwayomi.mount(app, SimpleNamespace(pool=pool))
+            enlarge.return_value = Image.new("RGB", (18, 14))
+            res = post("/upscale")
+            self.assertEqual(res.headers["X-Suwayomi-Result"], "upscaled")
+            self.assertEqual(Image.open(io.BytesIO(res.body)).size, (18, 14))
+            translate.assert_not_called()
+            with patch.object(settings, "read", return_value={"suwayomi": {"max_width": 8}}):
+                skipped = post("/upscale")
+                self.assertEqual(skipped.headers["X-Suwayomi-Result"], "skipped-size")
+                self.assertEqual(skipped.body, raw)
+            translate.return_value = SimpleNamespace(text_regions=[], result=None)
+            self.assertEqual(post("/translate").body, raw)
+            translate.return_value = SimpleNamespace(
+                text_regions=[SimpleNamespace(text="a", translation="b")], result=Image.new("RGB", (9, 7)))
+            res = post("/translate")
+            self.assertEqual(res.headers["X-Suwayomi-Result"], "translated")
+            self.assertEqual(res.headers["content-type"], "image/png")
+            enlarge.assert_called_once()
+            enlarge.side_effect = ValueError("missing model")
+            res = post("/upscale")
+            self.assertEqual(res.headers["X-Suwayomi-Result"], "fallback")
+            self.assertEqual(res.body, raw)
+            self.assertEqual(res.headers["content-type"], "image/jpeg")
+
     def test_upload(self):
         from manga_translator.rknpu.web import validate
         from fastapi import HTTPException

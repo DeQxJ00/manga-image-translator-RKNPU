@@ -99,6 +99,8 @@ def public(data):
         fields["configured"] = configured(data, p)
         fields["hasKey"] = bool(fields.pop("key"))
     from .upscale import available
+    from . import suwayomi
+    out["suwayomi"] = suwayomi.public(data)
     out["labels"] = LABELS
     out["fields"] = ENV
     out["upscalers"] = available()
@@ -128,6 +130,9 @@ def update(payload):
     data = read()
     if payload.get("version") != data["version"]:
         raise ValueError("设置已变更，请刷新后再保存")
+    if "suwayomi" in payload:
+        from .suwayomi import validate_profile
+        data["suwayomi"] = validate_profile(payload["suwayomi"])
     if "modes" in payload:
         validate_modes(payload["modes"])
         data["modes"].update(payload["modes"])
