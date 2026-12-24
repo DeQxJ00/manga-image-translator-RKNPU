@@ -72,12 +72,19 @@ Docker 将整个模型目录只读挂载到 `/app/models`。不设置变量时�
 
 在安装完整依赖的环境下，启动前设置 `MANGA_RKNPU=1`、`MANGA_RKNPU_MODELS`（指向 rknpu 子目录）、`RKNN_LIB`，选择 Default 检测和 2048 检测尺寸。使用 CPU 设备运行混合 OCR，不同时开启 GPU。原项目的默认 AOT 修复接收项目自身提供的掩码。轻量容器的 `MANGA_RKNPU_WORKER=1` 用于精简可用模型，serve 会额外设置 `MANGA_RKNPU_SERVER=1` 以启用原版翻译和渲染流程，不应在完整主程序设置。
 
+## GitHub Actions
+
+[`RKNPU worker`](../../.github/workflows/rknpu.yml) 使用 ARM64 runner。修改推理代码、Web、字体、Docker 构建文件、启动脚本或工作流时，push 和 pull request 会触发构建。也可从 Actions 页面手动运行。
+
+工作流执行在线构建、断网单元测试和命令行帮助检查。它不连接 RK3588 硬件，不包含模型，不向镜像仓库发布镜像。上游 Docker Hub 发布流程只在上游仓库运行。
+
 ## 单元测试
 
 ```bash
 docker run --rm --network none --entrypoint python \
   -v "$PWD/docker/rknpu/test_backend.py:/app/test_backend.py:ro" \
-  manga-rknpu:rock5b -m unittest -v test_backend
+  -v "$PWD/docker/rknpu/test_jobs.py:/app/test_jobs.py:ro" \
+  manga-rknpu:rock5b -m unittest -v test_backend test_jobs
 ```
 
 该测试不需要 NPU，真实设备验证需另跑上述批量命令。

@@ -26,7 +26,8 @@ case "$action" in
   test)
     exec docker run --rm --pull=never --network none --entrypoint python \
       -v "$PWD/docker/rknpu/test_backend.py:/app/test_backend.py:ro" \
-      "$RKNPU_IMAGE" -m unittest -v test_backend ;;
+      -v "$PWD/docker/rknpu/test_jobs.py:/app/test_jobs.py:ro" \
+      "$RKNPU_IMAGE" -m unittest -v test_backend test_jobs ;;
   check|run|serve) ;;
   *) usage; exit 2 ;;
 esac

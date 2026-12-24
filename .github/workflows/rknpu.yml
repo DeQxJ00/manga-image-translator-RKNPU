@@ -5,12 +5,16 @@ on:
     paths:
       - '.github/workflows/rknpu.yml'
       - 'manga_translator/**'
+      - 'server/**'
+      - 'fonts/**'
       - 'docker/rknpu/**'
       - 'rknpu.sh'
   pull_request:
     paths:
       - '.github/workflows/rknpu.yml'
       - 'manga_translator/**'
+      - 'server/**'
+      - 'fonts/**'
       - 'docker/rknpu/**'
       - 'rknpu.sh'
 
