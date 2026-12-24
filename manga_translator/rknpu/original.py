@@ -8,7 +8,7 @@ import cv2
 from fastapi.responses import JSONResponse
 from manga_translator import MangaTranslator
 from server.main import app, executor_instances, RESULT_ROOT
-from . import settings, admin, suwayomi, chapter, resident, jobs
+from . import settings, admin, suwayomi, chapter, resident, jobs, suwayomi_docs
 from .report import Report, active, save_report
 
 
@@ -124,6 +124,7 @@ admin.mount(app, executor)
 suwayomi.mount(app, executor)
 chapter.mount(app, executor, RESULT_ROOT)
 jobs.mount(app, executor, RESULT_ROOT)
+suwayomi_docs.mount(app)
 
 
 @app.on_event("shutdown")

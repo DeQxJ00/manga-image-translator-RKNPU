@@ -14,7 +14,9 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[ty
 </style>
 <link rel="stylesheet" href="/settings/common.css"></head><body>
 <script src="/settings/navigation.js"></script>
-<h1>Suwayomi API</h1>
+<div class="row"><h1 class="push">Suwayomi API</h1>
+<a href="/suwayomi/docs" target="_blank" rel="noopener">接口文档与调试 ↗</a>
+<a href="/suwayomi/openapi.json" target="_blank" rel="noopener">OpenAPI JSON ↗</a></div>
 <p><strong>NPU 核心模式按模型共享。</strong>网页翻译、原版 API、Suwayomi 的 <code>/translate/single</code> 和 <code>/upscale</code> 使用同一模型时，都沿用<a href="/settings/models">模型选择与设置</a>中保存的核心模式。这里的模型选择和放大条件单独保存。</p>
 <p>在 Suwayomi 的图片转换规则中填写一个地址。两个单图接口都只需上传 <code>image</code>，处理成功后直接返回 PNG。</p>
 <div id="loading" role="status">正在读取服务端设置…</div>

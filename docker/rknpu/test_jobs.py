@@ -44,6 +44,38 @@ from manga_translator.rknpu import jobs
 
 
 class JobTests(unittest.TestCase):
+    def test_suwayomi_docs(self):
+        from manga_translator.rknpu import chapter, suwayomi, suwayomi_docs
+
+        app = FastAPI()
+        app.get("/unrelated")(lambda: None)
+        helpers = SimpleNamespace(get_ctx=None, to_pil_image=None)
+        with patch.dict("sys.modules", {"server.request_extraction": helpers}):
+            suwayomi.mount(app, None)
+        chapter.mount(app, None, None)
+        jobs.mount(app, None, None)
+        suwayomi_docs.mount(app)
+        with local_client(app) as client:
+            ui = client.get("/suwayomi/docs")
+            self.assertEqual(ui.status_code, 200)
+            self.assertIn("/suwayomi/openapi.json", ui.text)
+            schema = client.get("/suwayomi/openapi.json").json()
+            paths = schema["paths"]
+            self.assertEqual(sum(len(v) for v in paths.values()), 10)
+            self.assertNotIn("/unrelated", paths)
+            self.assertNotIn("/translate", paths)
+            self.assertIn("/unrelated", client.get("/openapi.json").json()["paths"])
+            for name in ("/translate/batch", "/translate/jobs/batch"):
+                body = paths[name]["post"]["requestBody"]["content"]["multipart/form-data"]
+                fields = schema["components"]["schemas"][body["schema"]["$ref"].split("/")[-1]]["properties"]
+                self.assertEqual(fields["images"]["items"]["format"], "binary")
+                self.assertEqual(fields["archive"]["format"], "binary")
+            result = paths["/translate/jobs/{id}/result"]["get"]["responses"]["200"]
+            self.assertIn("application/zip", result["content"])
+            self.assertIn("image/png", result["content"])
+            self.assertIn("202", paths["/translate/jobs/single"]["post"]["responses"])
+            self.assertEqual(set(paths["/translate/jobs/{id}"]), {"get", "delete"})
+
     def test_lifecycle(self):
         data = io.BytesIO()
         Image.new("RGB", (20, 20)).save(data, "PNG")

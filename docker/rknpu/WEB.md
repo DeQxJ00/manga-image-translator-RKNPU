@@ -4,6 +4,10 @@
 
 ## Suwayomi API
 
+[Suwayomi 专用 Swagger UI](http://127.0.0.1:8765/suwayomi/docs) · [OpenAPI JSON](http://127.0.0.1:8765/suwayomi/openapi.json)
+
+在 API 设置页点击「接口文档与调试」可打开专用文档。展开接口并点击 Try it out，选择文件或填写任务 ID，再点击 Execute。操作会调用当前服务器上的真实接口。Swagger UI 与原版 /docs 一样需要浏览器能访问 CDN，JSON 规范可直接在局域网读取。
+
 独立放大和翻译前放大的最大宽度均默认为 1200 px，可分别清空取消限制。`/upscale` 可按原图宽度和高度设置像素范围，含上下限。留空的维度不参与判断。默认所有已填维度都须满足，也可选任一满足。未匹配时原样返回图片，响应头为 `X-Suwayomi-Result: skipped-size`。`/translate/single` 的翻译前放大有独立的同类条件，未匹配时跳过放大并继续翻译原图。
 
 在导航栏打开 [Suwayomi API](http://127.0.0.1:8765/settings/api)，设置单图和整话接口的默认参数。点击保存后，下一次请求生效。翻译密钥和代理沿用服务端配置。NPU 核心模式按模型共享，在「模型选择与设置」保存后，网页翻译、原版 API、Suwayomi 的 `/translate/single` 和 `/upscale` 使用同一模型时都会采用该模式。原来的 `/translate/image`、`/translate/with-form/*`、流式和批量接口仍按各自请求配置运行。
