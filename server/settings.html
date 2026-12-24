@@ -1,24 +1,24 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Rock 5B · 设置</title>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RKNPU · 设置</title>
 <style>
 *{box-sizing:border-box}body{margin:auto;padding:0 4vw 60px;max-width:1260px;background:#f4f7fc;color:#192c43;font:15px/1.6 system-ui,sans-serif}
-nav,.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}nav{padding:24px 0;border-bottom:1px solid #dae2ee}a{color:#53657e;text-decoration:none}nav b{margin-right:auto}a:hover,.on,strong{color:#145eca}
+.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}a{color:#53657e;text-decoration:none}a:hover,.on,strong{color:#145eca}
 section{background:white;padding:22px;border:1px solid #dfe6ef;border-radius:14px;margin:16px 0}
 h1{font-size:26px;margin:28px 0 0}h2{font-size:18px;margin:0 0 10px}p,small,summary{color:#576d89}input,select,button{padding:9px;border:1px solid #c8d4e6;border-radius:7px;font:inherit;background:white;color:inherit;max-width:100%}
 input:not([type=radio],[type=checkbox]){display:block;width:100%}input{accent-color:#145eca}
 button,summary{cursor:pointer}button:hover,.primary{background:#145eca;color:white;border-color:#145eca}button:disabled,label:has(:disabled){opacity:.4;cursor:not-allowed}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr));gap:16px}.grid label select{display:block;width:100%}
-.mode{display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid #edf1f6;padding:12px 0}.mode small{display:block}.mode label{white-space:nowrap}
+.mode{display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid #edf1f6;padding:12px 0}.mode small{display:block}.mode label{display:inline-block;white-space:nowrap}
 #msg{position:sticky;top:6px;z-index:2;background:#123a6b;color:white;border-radius:8px;padding:10px}#msg:empty{display:none}
 em{color:#155bb5;background:#e5f0ff;border-radius:5px;padding:2px 6px;font:12px system-ui}
 .actions{position:sticky;bottom:0;background:#f4f7fc;padding:12px 0;border-top:1px solid #d9e2ed}
-@media(max-width:760px){.mode{display:block}section{padding:14px}nav b{width:100%}}
+@media(max-width:760px){.mode{display:block}section{padding:14px}}
 </style>
-<nav><b>Rock 5B　/　设置</b><a href="/">返回翻译</a><a href="/settings/translation">翻译服务</a><a href="/settings/models">模型选择与设置</a><a href="/settings/guide">模型对比</a><a href="/settings/api">Suwayomi API</a></nav>
+<link rel="stylesheet" href="/settings/common.css"></head><body>
+<script src="/settings/navigation.js"></script>
 <div id="msg" role="status"></div><main></main>
 <script>
 const $=id=>document.getElementById(id),main=document.querySelector('main'), models=location.pathname.endsWith('/models')
-document.querySelector('a[href="'+location.pathname+'"]').className='on'
 const providers={},mnames={cpu:'CPU',single:'单核心',fused:'三核心融合',parallel:'三核心并行'}
 let data
 async function api(body){
@@ -29,7 +29,7 @@ async function api(body){
 }
 const msg=t=>$('msg').textContent=t
 function translation(){
- main.innerHTML='<h1>翻译服务</h1><p>未勾选代理的服务直连。仅选择服务并运行翻译时才发送请求。已配置表示字段齐全，未验证账户或额度。</p><section><h2>共享代理</h2><input id="proxy" placeholder="http://192.168.1.10:7890"><small>由 Rock 5B 容器访问，支持 HTTP / HTTPS，不含账号密码。</small></section><div class="row"><label>跳转到 <select id="jump"></select></label><button class="primary" id="save">保存翻译设置</button></div><p>密钥仅存板端，留空保留。更改接口地址需重新填写密钥。HTTP 明文传输，仅在可信网络使用。</p>'
+ main.innerHTML='<h1>翻译服务</h1><p>未勾选代理的服务直连。仅选择服务并运行翻译时才发送请求。已配置表示字段齐全，未验证账户或额度。</p><section><h2>共享代理</h2><input id="proxy" placeholder="http://192.168.1.10:7890"><small>由 RKNPU 容器访问，支持 HTTP / HTTPS，不含账号密码。</small></section><div class="row"><label>跳转到 <select id="jump"></select></label><button class="primary" id="save">保存翻译设置</button></div><p>密钥仅存板端，留空保留。更改接口地址需重新填写密钥。HTTP 明文传输，仅在可信网络使用。</p>'
  $('proxy').value=data.proxy
  const tips={deepl:'根据密钥自动使用 Free 或 Pro 地址。',sakura:'使用 OpenAI 兼容文本接口。无鉴权的本地服务可不填密钥。',together:'使用独立的文本翻译接口。',gemini:'使用 Gemini 的 OpenAI 兼容文本接口。'}
  const names={base:'API Base',model:'模型名称',id:'应用 ID',key:'API Key'}

@@ -92,6 +92,16 @@ def mount(app, executor):
             raise HTTPException(404)
         return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
 
+    @app.get("/settings/navigation.js", include_in_schema=False)
+    async def navigation():
+        return FileResponse(server / "navigation.js", media_type="text/javascript",
+                            headers={"Cache-Control": "no-cache"})
+
+    @app.get("/settings/common.css", include_in_schema=False)
+    async def common_styles():
+        return FileResponse(server / "common.css", media_type="text/css",
+                            headers={"Cache-Control": "no-cache"})
+
     @app.get("/settings/model-settings.js")
     async def model_script():
         return FileResponse(Path(__file__).resolve().parents[2] / "server/model-settings.js",

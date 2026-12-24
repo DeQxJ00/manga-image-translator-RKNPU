@@ -1,8 +1,8 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Suwayomi API · Rock 5B</title>
+<title>Suwayomi API · RKNPU</title>
 <style>
 *{box-sizing:border-box}body{max-width:1160px;margin:auto;padding:0 4vw 68px;background:#f4f7fc;color:#192c43;font:15px/1.55 system-ui,sans-serif}
-nav,.row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}nav{padding:23px 0;border-bottom:1px solid #dbe4ef}nav b,.push{margin-right:auto}a{color:#155cb8;text-decoration:none}nav a{color:#485f7e}a:hover{text-decoration:underline}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.push{margin-right:auto}a{color:#155cb8;text-decoration:none}a:hover{text-decoration:underline}
 h1{font-size:28px;margin:26px 0 2px}h2{font-size:19px;margin:0}p,small,summary{color:#536c8a}p{margin:6px 0 14px}small{display:block;font-size:13px}section{background:white;border:1px solid #dbe4ef;border-radius:15px;padding:22px;margin:18px 0}code{font-size:16px}
 button,select,input{border-radius:8px;border:1px solid #c5d4e8;background:white;color:inherit;font:inherit;padding:8px 11px;max-width:100%}button,summary{cursor:pointer}button:hover,.primary{background:#155cb8;color:white;border-color:#155cb8}button:disabled{opacity:.5;cursor:default}
 input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[type=checkbox]{accent-color:#155cb8}
@@ -10,9 +10,10 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[ty
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.grid label{min-width:0}.grid select,.grid input:not([type=checkbox]){display:block;width:100%;margin-top:5px}
 .actions{position:sticky;bottom:8px;background:#fffffff5;box-shadow:0 4px 18px #26466a17;padding:12px 16px;border:1px solid #dae5f1;border-radius:12px}
 #notice{color:#944908}#status,#feedback{overflow-wrap:anywhere}figure{margin:0;min-width:0}figure img{width:100%;max-height:60vh;object-fit:contain;border-radius:6px;background:#eef2f8}#preview{grid-template-columns:1fr 1fr;margin-top:14px}figcaption{margin:8px 0}
-[hidden]{display:none!important}@media(max-width:760px){.grid{grid-template-columns:1fr 1fr}section{padding:14px}nav b{width:100%}.endpoint input{font-size:13px}.endpoint{gap:3px;padding:6px}.endpoint button{padding:7px}.actions{gap:6px}}@media(max-width:430px){.grid{grid-template-columns:1fr}#preview{grid-template-columns:1fr}}
-</style></head><body>
-<nav><b>Rock 5B　/　Suwayomi API</b><a href="/">返回翻译</a><a href="/settings/translation">翻译服务</a><a href="/settings/models">模型选择与设置</a><a href="/settings/guide">模型对比</a></nav>
+[hidden]{display:none!important}@media(max-width:760px){.grid{grid-template-columns:1fr 1fr}section{padding:14px}.endpoint input{font-size:13px}.endpoint{gap:3px;padding:6px}.endpoint button{padding:7px}.actions{gap:6px}}@media(max-width:430px){.grid{grid-template-columns:1fr}#preview{grid-template-columns:1fr}}
+</style>
+<link rel="stylesheet" href="/settings/common.css"></head><body>
+<script src="/settings/navigation.js"></script>
 <h1>Suwayomi API</h1>
 <p><strong>NPU 核心模式按模型共享。</strong>网页翻译、原版 API、Suwayomi 的 <code>/translate</code> 和 <code>/upscale</code> 使用同一模型时，都沿用<a href="/settings/models">模型选择与设置</a>中保存的核心模式。这里的模型选择和放大条件单独保存。</p>
 <p>在 Suwayomi 的图片转换规则中填写一个地址。两个接口都只需上传 <code>image</code>，处理成功后直接返回 PNG。</p>
