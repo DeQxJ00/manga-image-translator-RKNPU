@@ -1,6 +1,6 @@
 """Chapter translation. Keep only OCR regions in memory between passes."""
 import asyncio
-from contextvars import copy_context
+from contextvars import copy_context, ContextVar
 import io
 import json
 import logging
@@ -20,6 +20,7 @@ from . import settings, upscale, resident
 from .suwayomi import Profile
 from .web import validate
 
+progress = ContextVar("chapter_progress", default=lambda *args: None)
 MAX_BODY = 128 * 1024**2
 LOG = logging.getLogger("uvicorn.error")
 LANG = dict(CHS="简体中文", CHT="繁體中文", ENG="English", JPN="日本語", KOR="한국어")
@@ -89,6 +90,7 @@ async def process(engine, pages, profile, workdir, output):
     total = requests = 0
     with zipfile.ZipFile(output, "w") as result:
         for offset in range(0, len(pages), profile.batch_limit):
+            progress.get()("preparing", offset)
             group = pages[offset:offset + profile.batch_limit]
             lanes = resident.current.get()
             if lanes:
@@ -97,6 +99,7 @@ async def process(engine, pages, profile, workdir, output):
                 count = await process_group(engine, group, profile, workdir, result, offset)
             total += count
             requests += int(count > 0)
+        progress.get()("packing", len(pages))
     return total, requests
 
 
@@ -150,6 +153,7 @@ async def process_parallel(engine, pages, profile, result, offset, lanes):
     for page, (_, ctx) in enumerate(jobs, offset + 1):
         ctx.by_id = page_regions(page, ctx)
         source.update({key: r.text for key, r in ctx.by_id.items()})
+    progress.get()("translating")
     translations = await translate_once(profile, source) if source else {}
 
     async def repair(job):
@@ -161,9 +165,11 @@ async def process_parallel(engine, pages, profile, result, offset, lanes):
             ctx.img_inpainted = await engine._run_inpainting(cfg, ctx)
         ctx.mask_raw = None
 
+    progress.get()("inpainting")
     lanes.dispatch(jobs, offset, repair)
     # Rendering uses shared font state. Keep it and ZIP writes in page order.
     for page, (cfg, ctx) in enumerate(jobs, offset + 1):
+        progress.get()("rendering", page - 1)
         image = ctx.input
         if ctx.text_regions:
             rendered = await engine._run_text_rendering(cfg, ctx)
@@ -179,6 +185,7 @@ async def process_group(engine, pages, profile, workdir, result, offset):
     source, jobs = {}, []
     with tempfile.TemporaryFile(dir=workdir) as cache:
         for page, raw in enumerate(pages, offset + 1):
+            progress.get()("preparing", offset)
             image = Image.open(io.BytesIO(raw))
             cfg = profile.translation(image.size)
             cfg.translator.enable_post_translation_check = False
@@ -199,9 +206,11 @@ async def process_group(engine, pages, profile, workdir, result, offset):
             ctx.input = ctx.img_colorized = ctx.upscaled = ctx.result = None
             ctx.textlines = None
             jobs.append((cfg, ctx, regions, arrays))
+        progress.get()("translating")
         translations = await translate_once(profile, source) if source else {}
         cache.seek(0)
         for page, (cfg, ctx, regions, arrays) in enumerate(jobs, 1):
+            progress.get()("compositing", offset + page - 1)
             image = Image.open(io.BytesIO(pages[page - 1]))
             for key in arrays:
                 ctx[key] = np.load(cache, allow_pickle=False)

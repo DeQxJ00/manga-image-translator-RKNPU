@@ -8,7 +8,7 @@ import cv2
 from fastapi.responses import JSONResponse
 from manga_translator import MangaTranslator
 from server.main import app, executor_instances, RESULT_ROOT
-from . import settings, admin, suwayomi, chapter, resident
+from . import settings, admin, suwayomi, chapter, resident, jobs
 from .report import Report, active, save_report
 
 
@@ -123,6 +123,7 @@ executor_instances.register(executor)
 admin.mount(app, executor)
 suwayomi.mount(app, executor)
 chapter.mount(app, executor, RESULT_ROOT)
+jobs.mount(app, executor, RESULT_ROOT)
 
 
 @app.on_event("shutdown")
@@ -142,7 +143,7 @@ async def check_requests(request, call_next):
         return JSONResponse({"detail": "Local executor only"}, status_code=404)
     if request.method == "POST" and request.url.path != "/queue-size":
         length = request.headers.get("content-length", "")
-        limit = chapter.MAX_BODY if request.url.path == "/translate/batch" else 32 * 1024**2
+        limit = chapter.MAX_BODY if request.url.path in ("/translate/batch", "/translate/jobs/batch") else 32 * 1024**2
         if not length.isdigit() or int(length) > limit:
             return JSONResponse({"detail": f"Expected at most {limit // 1024**2} MiB"}, status_code=413)
     return await call_next(request)
