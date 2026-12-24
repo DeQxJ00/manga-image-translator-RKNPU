@@ -3,11 +3,12 @@ import asyncio
 import io
 import logging
 import socket
+from pathlib import Path
 from time import perf_counter
 from typing import Literal
 
 from fastapi import Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -117,6 +118,11 @@ def png(image):
 
 def mount(app, executor):
     from server.request_extraction import get_ctx, to_pil_image
+
+    @app.get("/settings/api", include_in_schema=False)
+    async def page():
+        return FileResponse(Path(__file__).resolve().parents[2] / "server/suwayomi.html",
+                            headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
 
     async def convert(req, upload, translate):
         started = perf_counter()

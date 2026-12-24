@@ -35,9 +35,9 @@ function refresh(){
 }
 function modelPage(){
  document.title='模型选择与设置 · Rock 5B'
- main.innerHTML='<h1>模型选择与设置</h1><p>模型选择与本浏览器的翻译主页同步，核心模式用于整台 Rock 5B。<a class="on" href="/settings/guide">查看效果与耗时 →</a></p>'+
+ main.innerHTML='<h1>模型选择与设置</h1><p>模型选择与本浏览器的翻译主页同步。Suwayomi 的模型选择在 <a href="/settings/api">Suwayomi API</a> 中单独保存。<a class="on" href="/settings/guide">查看效果与耗时 →</a></p>'+
  '<section><h2>翻译流程</h2><div class="grid" id="choices"></div><label hidden><input type="checkbox" id="srRestore"> 翻译后恢复原尺寸</label></section>'+
- '<section><h2>执行设备与 NPU 工作模式</h2><p>融合用三个核心执行一次推理，并行将独立任务分给不同核心。任务较少时可能只用一个或两个核心。灰色选项不可用。</p><div id="modes"></div><small>CPU 负责预处理、动态解码、合并、蒙版和排版。当前流程未使用 GPU。</small></section>'+
+ '<section><h2>执行设备与 NPU 工作模式</h2><p><strong>NPU 核心模式按模型共享。</strong>保存后，网页翻译、原版 API 和 Suwayomi（/translate、/upscale）后续使用该模型的任务都会采用新模式。</p><p>融合用三个核心执行一次推理，并行将独立任务分给不同核心。任务较少时可能只用一个或两个核心。灰色选项不可用。</p><div id="modes"></div><small>CPU 负责预处理、动态解码、合并、蒙版和排版。当前流程未使用 GPU。</small></section>'+
  '<div class="row actions"><button class="primary" id="save">保存设置</button><button id="reset">恢复推荐核心模式</button><a href="/">返回翻译</a></div>'
  const options=localOptions()
  for(const [key,[title,choices]] of Object.entries(controls)){

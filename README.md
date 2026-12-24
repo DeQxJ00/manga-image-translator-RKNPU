@@ -6,6 +6,8 @@
 
 > **当前阶段**　容器输出文字、坐标和可选的无字图。运行 `bash rknpu.sh serve` 启动 [原版 Web 和 API](docker/rknpu/WEB.md)。支持自定义 OpenAI 兼容接口、有道和百度。未配置翻译服务时保留原文并排版。RKNN 模型、OCR 权重和 `librknnrt.so` 需要另行准备，仓库和镜像均不包含这些文件。
 
+[Suwayomi API 设置与接入](docker/rknpu/WEB.md#suwayomi-api) 支持整页翻译和仅放大，使用独立的服务端参数。
+
 ## 快速开始
 
 需要 Linux ARM64、Docker、已加载的 RKNPU 驱动和匹配的运行库。以下命令在板上执行。请使用本分支的 `rknpu.sh`，根目录的 `Dockerfile` 和 `docker-compose.yml` 仍供原版应用使用。
