@@ -4,19 +4,19 @@
 
 ## Suwayomi API
 
-独立放大和翻译前放大的最大宽度均默认为 1200 px，可分别清空取消限制。`/upscale` 可按原图宽度和高度设置像素范围，含上下限。留空的维度不参与判断。默认所有已填维度都须满足，也可选任一满足。未匹配时原样返回图片，响应头为 `X-Suwayomi-Result: skipped-size`。`/translate` 的翻译前放大有独立的同类条件，未匹配时跳过放大并继续翻译原图。
+独立放大和翻译前放大的最大宽度均默认为 1200 px，可分别清空取消限制。`/upscale` 可按原图宽度和高度设置像素范围，含上下限。留空的维度不参与判断。默认所有已填维度都须满足，也可选任一满足。未匹配时原样返回图片，响应头为 `X-Suwayomi-Result: skipped-size`。`/translate/single` 的翻译前放大有独立的同类条件，未匹配时跳过放大并继续翻译原图。
 
-在导航栏打开 [Suwayomi API](http://127.0.0.1:8765/settings/api)，设置单图和整话接口的默认参数。点击保存后，下一次请求生效。翻译密钥和代理沿用服务端配置。NPU 核心模式按模型共享，在「模型选择与设置」保存后，网页翻译、原版 API、Suwayomi 的 `/translate` 和 `/upscale` 使用同一模型时都会采用该模式。原来的 `/translate/image`、`/translate/with-form/*`、流式和批量接口仍按各自请求配置运行。
+在导航栏打开 [Suwayomi API](http://127.0.0.1:8765/settings/api)，设置单图和整话接口的默认参数。点击保存后，下一次请求生效。翻译密钥和代理沿用服务端配置。NPU 核心模式按模型共享，在「模型选择与设置」保存后，网页翻译、原版 API、Suwayomi 的 `/translate/single` 和 `/upscale` 使用同一模型时都会采用该模式。原来的 `/translate/image`、`/translate/with-form/*`、流式和批量接口仍按各自请求配置运行。
 
 | 请求 | 处理 |
 |---|---|
-| `POST /translate` | 可选放大、检测、OCR、合并、翻译、蒙版、修复和排版。默认使用 Default 1536、48px、OpenAI 兼容服务、简体中文和 LaMa Large |
+| `POST /translate/single` | 可选放大、检测、OCR、合并、翻译、蒙版、修复和排版。默认使用 Default 1536、48px、OpenAI 兼容服务、简体中文和 LaMa Large |
 | `POST /upscale` | 仅放大，默认 waifu2x CUnet ×2，不调用翻译服务 |
 
 两个接口都接收 multipart/form-data 的 `image` 文件字段。先在翻译设置中配置服务。选择翻译时，识别出的文本将交给所选服务。使用以下命令在宿主机验证。
 
 ```bash
-curl -f -D - -F 'image=@input/22.jpg' http://127.0.0.1:8765/translate -o translated.png
+curl -f -D - -F 'image=@input/22.jpg' http://127.0.0.1:8765/translate/single -o translated.png
 curl -f -D - -F 'image=@input/22.jpg' http://127.0.0.1:8765/upscale -o upscaled.png
 ```
 
@@ -28,7 +28,7 @@ curl -f -D - -F 'image=@input/22.jpg' http://127.0.0.1:8765/upscale -o upscaled.
 
 常用 RKNN 实例跨组复用，整话合成结束后空闲 60 秒再释放。兼容的整话请求及 waifu2x 放大可复用并重新计时。切换到其他任务、异常退出或服务关闭会提前清理。等待翻译和处理过程中不计空闲时间。
 
-在 Suwayomi API 设置页选择已配置的 OpenAI 兼容服务，设置每次合并提交给翻译服务的页数上限（默认 18，可设 1–100），保存后可试跑。整话客户端调用 `POST /translate/batch`。Suwayomi 的单图转换规则继续使用 `/translate` 或 `/upscale`，不会自动合并逐页请求。
+在 Suwayomi API 设置页选择已配置的 OpenAI 兼容服务，设置每次合并提交给翻译服务的页数上限（默认 18，可设 1–100），保存后可试跑。整话客户端调用 `POST /translate/batch`。Suwayomi 的单图转换规则继续使用 `/translate/single` 或 `/upscale`，不会自动合并逐页请求。
 
 ```bash
 curl -f -F 'images=@01.jpg' -F 'images=@02.png' http://127.0.0.1:8765/translate/batch -o chapter.zip
@@ -41,8 +41,8 @@ curl -f -F 'batch_limit=12' -F 'archive=@chapter.cbz' http://127.0.0.1:8765/tran
 
 ### 在 Suwayomi 中使用
 
-1. 选中 API 设置页中适合当前网络的地址并复制。两个容器同在默认 bridge 时使用翻译容器的 IP，重建后需重新核对。若同在支持 Docker DNS 的自定义网络，可用 `http://manga-rknpu:8765/translate` 或 `http://manga-rknpu:8765/upscale`。不要把容器内的 127.0.0.1 当作宿主机。
-2. 先在用户的阅读时图片转换规则（serveConversions）里为 image/jpeg、image/png 或 image/webp 设置目标地址。每条规则只选一个接口。若需先放大再翻译，在 /translate 的参数中设置翻译前放大。
+1. 选中 API 设置页中适合当前网络的地址并复制。两个容器同在默认 bridge 时使用翻译容器的 IP，重建后需重新核对。若同在支持 Docker DNS 的自定义网络，可用 `http://manga-rknpu:8765/translate/single` 或 `http://manga-rknpu:8765/upscale`。不要把容器内的 127.0.0.1 当作宿主机。
+2. 先在用户的阅读时图片转换规则（serveConversions）里为 image/jpeg、image/png 或 image/webp 设置目标地址。每条规则只选一个接口。若需先放大再翻译，在 /translate/single 的参数中设置翻译前放大。
 3. 连接超时可设 PT10S，调用超时可设 PT5M。排队或 SD 50 步时需留更长时间。若已有放大规则，请先备份。服务器的 downloadConversions 会写入下载目录，建议验证阅读效果后再启用。
 4. 仅在可信网络内使用。接口没有独立身份认证，请保留宿主机回环绑定，不要将服务直接发布到公网。
 

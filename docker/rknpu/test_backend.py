@@ -580,10 +580,10 @@ class WebTests(unittest.TestCase):
                 self.assertEqual(skipped.headers["X-Suwayomi-Result"], "skipped-size")
                 self.assertEqual(skipped.body, raw)
             translate.return_value = SimpleNamespace(text_regions=[], result=None)
-            self.assertEqual(post("/translate").body, raw)
+            self.assertEqual(post("/translate/single").body, raw)
             translate.return_value = SimpleNamespace(
                 text_regions=[SimpleNamespace(text="a", translation="b")], result=Image.new("RGB", (9, 7)))
-            res = post("/translate")
+            res = post("/translate/single")
             self.assertEqual(res.headers["X-Suwayomi-Result"], "translated")
             self.assertEqual(res.headers["content-type"], "image/png")
             enlarge.assert_called_once()

@@ -175,7 +175,7 @@ def mount(app, executor):
             LOG.warning("Suwayomi %s failed (%s), preserving original", req.url.path, type(exc).__name__)
             return reply("fallback")
 
-    @app.post("/translate", tags=["Suwayomi"], response_class=Response)
+    @app.post("/translate/single", tags=["Suwayomi"], response_class=Response)
     async def translate(req: Request, image: UploadFile):
         return await convert(req, image, True)
 

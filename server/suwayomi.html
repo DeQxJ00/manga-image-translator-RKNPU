@@ -15,13 +15,13 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[ty
 <link rel="stylesheet" href="/settings/common.css"></head><body>
 <script src="/settings/navigation.js"></script>
 <h1>Suwayomi API</h1>
-<p><strong>NPU 核心模式按模型共享。</strong>网页翻译、原版 API、Suwayomi 的 <code>/translate</code> 和 <code>/upscale</code> 使用同一模型时，都沿用<a href="/settings/models">模型选择与设置</a>中保存的核心模式。这里的模型选择和放大条件单独保存。</p>
+<p><strong>NPU 核心模式按模型共享。</strong>网页翻译、原版 API、Suwayomi 的 <code>/translate/single</code> 和 <code>/upscale</code> 使用同一模型时，都沿用<a href="/settings/models">模型选择与设置</a>中保存的核心模式。这里的模型选择和放大条件单独保存。</p>
 <p>在 Suwayomi 的图片转换规则中填写一个地址。两个单图接口都只需上传 <code>image</code>，处理成功后直接返回 PNG。</p>
 <div id="loading" role="status">正在读取服务端设置…</div>
 <form id="form" hidden>
 <section><div class="row"><h2 class="push">连接地址</h2><select id="address" aria-label="访问方式"><option value="container">同机 Docker 容器</option><option value="dns">自定义网络 · 容器名</option><option value="local">当前浏览器</option></select></div>
 <p id="hint"></p><small>建议先配置阅读时转换（serveConversions）。下载时转换（downloadConversions）会把结果写入下载目录。建议连接超时 PT10S，调用超时 PT5M，SD 50 步可适当延长。</small></section>
-<section><h2>漫画翻译　<code>/translate</code></h2>
+<section><h2>漫画翻译　<code>/translate/single</code></h2>
 <p>可选放大 → 文字检测 → OCR → 合并 → 翻译 → 蒙版 → 修复 → 排版</p>
 <div class="endpoint"><b>POST</b><input readonly id="translate" aria-label="翻译地址"><button type="button" data-copy="translate">复制</button></div>
 <div class="grid" id="translation"></div><div id="preConditions" hidden>
@@ -143,7 +143,8 @@ function addresses(){
  const kind=$('address').value
  const base=kind==='container'?'http://'+data.suwayomi.container_ip+':8765':kind==='dns'?'http://manga-rknpu:8765':location.origin
  $('chapter').value=base+'/translate/batch'
- for(const k of ['translate','upscale'])$(k).value=base+'/'+k
+ $('translate').value=base+'/translate/single'
+ $('upscale').value=base+'/upscale'
  $('hint').textContent={container:'适用于同一 Docker 网桥。重建容器后 IP 可能变化，请重新核对。',dns:'仅适用于两个容器位于同一个支持 DNS 的自定义网络。',local:'用于浏览器或本机调试。Suwayomi 容器内的 127.0.0.1 指向它自己。'}[kind]
 }
 $('page_parallel').oninput=$('batch_limit').oninput=()=>{dirty=true;$('status').textContent='有未保存的修改';refresh()}
