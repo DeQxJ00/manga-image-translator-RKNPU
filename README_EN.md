@@ -10,9 +10,15 @@ This fork runs manga text detection, recognition and optional text removal on th
 
 Open `/settings/api` for settings, `/suwayomi/docs` for Swagger UI and `/suwayomi/openapi.json` for the OpenAPI schema. Single-page clients must migrate from `/translate` to `/translate/single`. Use `/translate/batch` for chapters and `/upscale` for image enlargement. Submit asynchronous requests to `/translate/jobs/single` or `/translate/jobs/batch` and track them at `/settings/jobs`.
 
+## Docker Compose
+
+Place [compose.rknpu.yaml](compose.rknpu.yaml) beside `models/`, `models-settings/`, `result/` and `benchmark-samples/`. Create these directories as the service user. Put the ARM64 runtime at `models/librknnrt.so`, OCR checkpoints and alphabets in `models/ocr/` and RKNN files in `models/rknpu/`. Set `MODEL_DIR` in `.env` to use an existing directory. See the [model tree and device setup](README.md#docker-compose-启动-web-和-api).
+
+The defaults assume UID/GID 1000, device `/dev/dri/card1` and device group 44. Verify these first. Run `docker compose -f compose.rknpu.yaml up -d` and open port 8765 on a trusted LAN. For a local build from a full checkout, use `docker compose -f compose.rknpu.build.yaml up -d --build` instead.
+
 ## GHCR image
 
-After the first successful main branch publication, set `export RKNPU_IMAGE=ghcr.io/deqxj00/manga-image-translator-rknpu:latest` and run `docker pull "$RKNPU_IMAGE"` to skip the local build. Pin `sha-<full commit SHA>` for repeatable deployments. The Linux ARM64 image excludes model files. Pull requests run checks only.
+Set `export RKNPU_IMAGE=ghcr.io/deqxj00/manga-image-translator-rknpu:latest` and run `docker pull "$RKNPU_IMAGE"` to skip the local build. Pin `sha-<full commit SHA>` for repeatable deployments. The Linux ARM64 image excludes model files. Pull requests run checks only.
 
 ## Run on the board
 

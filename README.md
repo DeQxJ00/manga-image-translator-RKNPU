@@ -19,20 +19,96 @@
 
 ## 快速开始
 
-需要 Linux ARM64、Docker、已加载的 RKNPU 驱动和匹配的运行库。以下命令在板上执行。请使用本分支的 `rknpu.sh`，根目录的 `Dockerfile` 和 `docker-compose.yml` 仍供原版应用使用。
+### Docker Compose 启动 Web 和 API
+
+适用于已安装 Docker Compose 和 RKNPU 驱动的 Linux ARM64 设备。可直接使用 GHCR 镜像，无需在开发板上编译。**镜像不包含运行库和模型，请先准备自己的 RK3588 模型包。** 仓库根目录的 `docker-compose.yml` 供上游应用使用，以下命令显式指定 RKNPU 配置。
+
+**1. 准备目录和设备**
+
+下载 [compose.rknpu.yaml](compose.rknpu.yaml) 并进入文件所在目录，或克隆仓库并进入根目录。用普通用户执行以下命令。
+
+```bash
+mkdir -p models models-settings benchmark-samples result
+for dev in /sys/class/drm/card[0-9]*/device/driver; do
+  [ -L "$dev" ] && echo "$dev -> $(readlink -f "$dev")"
+done
+```
+
+找出驱动名为 `RKNPU` 的设备。实测 ROCK 5B 对应 `/dev/dri/card1`，设备组 ID 为 44。其他系统请按实际编号修改下面的第一行。以下命令仅在首次安装时创建 `.env`，如果已有该文件，请手动合并变量。
+
+```bash
+dev=/dev/dri/card1
+if [ -c "$dev" ] && [ ! -e .env ]; then
+  printf '%s\n' "RKNPU_DEVICE=$dev" "RKNPU_DEVICE_GID=$(stat -c %g "$dev")" \
+    "RKNPU_UID=$(id -u)" "RKNPU_GID=$(id -g)" > .env
+fi
+```
+
+**2. 放置模型**
+
+将模型包解压到 YAML 同级的 `models/`，使 `models/librknnrt.so` 直接存在。已有独立模型目录时，可在 `.env` 写入 `MODEL_DIR=/data/manga-models`，指向包含 `librknnrt.so` 的目录。容器将该目录只读挂载到 `/app/models`。不要多套一层 `models/models/`。
+
+下面以 Default 检测、48px OCR、AOT 和 Suwayomi 默认的 LaMa Large 修复为例。其他 OCR、放大、SD 和三核整话所需文件见[完整模型清单](docker/rknpu/README.md#模型布局)。
+
+```text
+./
+├── compose.rknpu.yaml
+├── models/
+│   ├── librknnrt.so                 # 与板端驱动兼容的 ARM64 运行库
+│   ├── ocr/
+│   │   ├── alphabet-all-v7.txt
+│   │   └── ocr_ar_48px.ckpt
+│   └── rknpu/
+│       ├── default_1536x2048.rknn
+│       ├── default_2048x1536.rknn
+│       ├── ocr48.rknn
+│       ├── ocr48_512x48.rknn
+│       ├── ocr48_1024x48.rknn
+│       ├── aot.rknn                # Default 修复
+│       ├── balanced256.rknn        # LaMa Large
+│       └── upscale/                # 按需放入放大模型
+├── models-settings/                # 网页设置及密钥，需可写，请勿公开
+├── result/                         # 输出和临时文件，需可写
+└── benchmark-samples/              # 可选演示图
+```
+
+使用三核整话模式时，选择 Default 1536、48px CTC、Default (AOT)。在上面的目录中另备以下文件。
+
+- `models/ocr/ocr-ctc.ckpt` 和 `models/ocr/alphabet-all-v5.txt`
+- `models/rknpu/` 下的 `ctc_384x48.rknn`、`ctc_640x48.rknn`、`ctc_768x48.rknn` 和 `ctc_1152x48.rknn`
+- 如启用 waifu2x 翻译前放大，还需 `models/rknpu/upscale/cunet.rknn`
+
+**3. 拉取镜像并启动**
+
+```bash
+docker compose -f compose.rknpu.yaml config -q
+docker compose -f compose.rknpu.yaml pull
+docker compose -f compose.rknpu.yaml up -d
+docker compose -f compose.rknpu.yaml ps
+docker compose -f compose.rknpu.yaml logs --tail=50
+docker compose -f compose.rknpu.yaml exec manga-rknpu ls -l /app/models /app/models/ocr /app/models/rknpu
+```
+
+浏览器打开 `http://<开发板IP>:8765/`，在 `/settings/translation` 配置翻译服务，进入 `/settings/api` 调整 Suwayomi 参数。上传一张图验证模型推理，健康检查只检查 Web 服务。默认端口对局域网开放，仅在可信网络使用。可在 `.env` 中调整 `RKNPU_PORT=8765` 和 `RKNPU_MEMORY=7g`。7 GiB 是容器内存上限，低于该值时整话三核模式会回退到逐页处理。
+
+**可选：从源码构建。** 在完整仓库根目录完成上述设备和模型准备后，使用 [compose.rknpu.build.yaml](compose.rknpu.build.yaml) 替代第 3 步。两个配置使用同一容器名和端口，选择其中一种即可。
+
+```bash
+docker compose -f compose.rknpu.build.yaml up -d --build
+docker compose -f compose.rknpu.build.yaml logs --tail=50
+```
+
+更新预构建镜像时重新执行 `pull` 和 `up -d`。固定版本和发布规则见 [GHCR 说明](docker/rknpu/README.md#github-actions)。
+
+### 命令行检测与擦除
+
+以下命令在开发板上使用仓库脚本。已克隆仓库时直接进入仓库根目录。
 
 ```bash
 git clone https://github.com/DeQxJ00/manga-image-translator-RKNPU.git
 cd manga-image-translator-RKNPU
 bash rknpu.sh build
 bash rknpu.sh test
-```
-
-[GitHub Actions](https://github.com/DeQxJ00/manga-image-translator-RKNPU/actions/workflows/rknpu.yml) 首次发布成功后，可将上面的构建步骤替换为以下命令，在同一个终端中继续执行后续步骤。镜像仅支持 Linux ARM64，模型仍需单独准备。见 [GHCR 发布与版本选择](docker/rknpu/README.md#github-actions)。
-
-```bash
-export RKNPU_IMAGE=ghcr.io/deqxj00/manga-image-translator-rknpu:latest
-docker pull "$RKNPU_IMAGE"
 ```
 
 将[模型目录](docker/rknpu/README.md#模型布局)单独放在仓库旁边的 `manga-image-translator-RKNPU-models/`，并在板上设置下方的 `MODEL_DIR`。未设置时默认读取仓库根目录下的 `models/`。把自己的图片放进 `input/`。下例用 `22.jpg` 演示，替换为实际文件名。文件名相对于输入目录。

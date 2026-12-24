@@ -1,0 +1,36 @@
+services:
+  manga-rknpu:
+    image: ${RKNPU_IMAGE:-ghcr.io/deqxj00/manga-image-translator-rknpu:latest}
+    platform: linux/arm64
+    container_name: manga-rknpu
+    restart: unless-stopped
+    # The RKNN runtime and model files are supplied by the host.
+    command: ["serve"]
+    ports:
+      - "${RKNPU_PORT:-8765}:8765"
+    user: "${RKNPU_UID:-1000}:${RKNPU_GID:-1000}"
+    group_add: ["${RKNPU_DEVICE_GID:-44}"]
+    devices:
+      - "${RKNPU_DEVICE:-/dev/dri/card1}:${RKNPU_DEVICE:-/dev/dri/card1}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${RKNPU_MEMORY:-7g}
+    tmpfs:
+      - /tmp:size=384m,mode=1777
+    volumes:
+      - "${MODEL_DIR:-./models}:/app/models:ro"
+      - ./models-settings:/config
+      - ./benchmark-samples:/samples:ro
+      - ./result:/app/result
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      MANGA_RKNPU_SERVER: "1"
+      MANGA_RKNPU_CORE: "1"
+      RKNPU_LAMA_CORES: "3"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/', timeout=5)"]
+      interval: 30s
+      timeout: 8s
+      start_period: 20s
+      retries: 3

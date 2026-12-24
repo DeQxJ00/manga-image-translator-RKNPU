@@ -6,6 +6,8 @@
 
 ## 构建和运行
 
+[Compose 启动与模型目录示例](../../README.md#docker-compose-启动-web-和-api)提供 [GHCR 版](../../compose.rknpu.yaml)和[源码构建版](../../compose.rknpu.build.yaml)。两者默认使用 YAML 同级的 `models/`，可通过 `.env` 中的 `MODEL_DIR` 指向下方的独立模型目录。以下命令适用于不使用 Compose 的场景。
+
 在仓库根目录、Rock 5B 上构建。常规构建从软件源安装依赖。没有网络时，把适用于 CPython 3.11/aarch64 的依赖包放在 `docker/rknpu/wheels/`，并为构建增加 `--network none --build-arg PIP_NO_INDEX=1`。基础镜像需事先存在。
 
 ```bash
