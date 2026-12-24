@@ -16,7 +16,7 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[ty
 <script src="/settings/navigation.js"></script>
 <h1>Suwayomi API</h1>
 <p><strong>NPU 核心模式按模型共享。</strong>网页翻译、原版 API、Suwayomi 的 <code>/translate</code> 和 <code>/upscale</code> 使用同一模型时，都沿用<a href="/settings/models">模型选择与设置</a>中保存的核心模式。这里的模型选择和放大条件单独保存。</p>
-<p>在 Suwayomi 的图片转换规则中填写一个地址。两个接口都只需上传 <code>image</code>，处理成功后直接返回 PNG。</p>
+<p>在 Suwayomi 的图片转换规则中填写一个地址。两个单图接口都只需上传 <code>image</code>，处理成功后直接返回 PNG。</p>
 <div id="loading" role="status">正在读取服务端设置…</div>
 <form id="form" hidden>
 <section><div class="row"><h2 class="push">连接地址</h2><select id="address" aria-label="访问方式"><option value="container">同机 Docker 容器</option><option value="dns">自定义网络 · 容器名</option><option value="local">当前浏览器</option></select></div>
@@ -34,6 +34,33 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[ty
 <p>直接放大原图，跳过 OCR、翻译和修复。独立于上方的翻译前放大。</p>
 <div class="endpoint"><b>POST</b><input readonly id="upscale" aria-label="放大地址"><button type="button" data-copy="upscale">复制</button></div>
 <div class="grid" id="scale"></div><small>按原图像素判断，包含边界值。留空不限，只判断已填写的维度。不符合条件时直接返回原图。倍率由模型决定。放大后最多 1600 万像素，超过时返回原图。</small></section>
+<section><h2>整话翻译　<code>/translate/batch</code></h2>
+<p>按页码分组 → 每组识别后合并文字翻译 → 逐页修复和排版 → 下载整话 ZIP。沿用上方的翻译与放大设置，需使用 OpenAI 兼容服务。</p>
+<div class="endpoint"><b>POST</b><input readonly id="chapter" aria-label="整话翻译地址"><button type="button" data-copy="chapter">复制</button></div>
+<div class="grid"><label>每次合并翻译的页数上限（默认 18 页）<input id="batch_limit" type="number" required min="1" max="100"></label></div>
+<p id="batchExample"></p>
+<label><input type="checkbox" id="page_parallel"> 三核心整页并行</label>
+<small>开启后，三个 NPU 核心各自处理不同页面，优先于单模型核心设置。以首组为例，核心 0 处理第 1、4、7 页，核心 1 处理第 2、5、8 页，核心 2 处理第 3、6、9 页。每组仍合并翻译，按原页序输出。</small>
+<small>适用组合为 Default 1536、48px CTC、Default (AOT)，翻译前放大关闭或使用 waifu2x。首次加载时首组至少 3 页，容器内存至少 7 GiB。模型空闲 60 秒后释放，期间可复用，遇到不兼容的任务会提前释放。</small>
+<details>
+<summary>三核调度实测与自动回退条件</summary>
+<p><strong>当前使用整页轮转。</strong>每个核心负责分到的整页。文字或修复区域较多的页面耗时更长，其他核心可能提前完成并等待。</p>
+<p><strong>实验方案为跨页共享队列，尚未接入此开关。</strong>每个阶段由三个核心共同领取任务。放大和修复按图块分配，检测按页分配，OCR 按文字框分配。这样能减少核心等待。</p>
+<p>RKNPU 实测使用 Chapter 40 前 6 页的 648 次固定推理输入。以下为放大、检测、识别和修复的合计耗时，不含模型加载、图像前后处理、翻译和排版。</p>
+<ul>
+<li>整页轮转（当前）约 40.90 秒，复测 41.60 秒</li>
+<li>跨页共享队列（实验）约 36.93 秒，复测 37.83 秒，比整页轮转节省约 9%–10%</li>
+<li>三核融合约 69.93 秒，单核约 86.41 秒</li>
+</ul>
+<p><strong>自动回退。</strong>除上述模型和内存条件外，按实际放大后的尺寸计算，每页宽度不能超过高度，高度不能超过宽度的 2 倍，宽高上限为 1536 × 2048。按每组页数上限选取像素最多的页面，总计不能超过 4800 万像素。条件不满足时整话改为逐页处理，合并翻译的页数设置仍然有效。</p>
+</details>
+<small>此设置只控制单次翻译请求合并的页数（1–100），不限制整话上传页数。无文字的组不请求翻译。客户端可通过 batch_limit 进一步调小每组页数。</small>
+<small>仅限制整包大小。上传请求最多 128 MiB，ZIP / CBZ 解压后图片总计也最多 128 MiB。可上传多个 images 或一个 archive。请使用批量客户端，单图转换规则不适用。</small>
+<h3>整话试跑</h3>
+<div class="row"><input id="pages" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.zip,.cbz"><button id="runChapter" type="button">翻译整话</button></div>
+<small>试跑按文件名自然排序。请先保存设置，处理期间保持页面打开。</small>
+<p id="chapterStatus" role="status"></p><a id="chapterDownload" download="chapter.zip" hidden>下载整话 ZIP ↓</a>
+</section>
 <section><h2>单图试跑</h2><p>使用已保存的参数。翻译会调用所选服务，密钥和代理在<a href="/settings/translation">翻译服务</a>中配置。</p>
 <div class="row"><input id="file" type="file" accept="image/jpeg,image/png,image/webp"><button type="button" data-test="translate">测试翻译</button><button type="button" data-test="upscale">测试放大</button></div>
 <p id="feedback" role="status"></p><div class="grid" id="preview" hidden><figure><figcaption id="srcCap">原图</figcaption><img id="srcImg" alt="原图"></figure><figure><figcaption><a id="open" target="_blank" rel="noopener">打开结果</a></figcaption><img id="dstImg" alt="结果"></figure></div></section>
@@ -90,6 +117,9 @@ function build(){
  field('render','font_size_offset','自动字号偏移（px）')
 }
 function refresh(){
+ const limit=$('batch_limit').valueAsNumber
+ $('batchExample').textContent=$('batch_limit').checkValidity()?
+  '例如上传 40 页，按当前设置分为 '+Math.ceil(40/limit)+' 组处理，最后返回一个包含全部 40 页的 ZIP。':'请填写 1–100 的整数。'
  const sd=$('inpainter').value==='sd'
  $('sd_steps').parentElement.hidden=!sd
  $('inpainting_size').parentElement.hidden=sd
@@ -99,11 +129,12 @@ function refresh(){
  $('font_size_offset').disabled=!!$('font_size').value
  $('notice').textContent=data.providers[$('translator').value].configured?'':'此服务尚未配置，翻译接口将返回原图。'
  for(const b of document.querySelectorAll('[data-test]'))b.disabled=dirty||running
+ $('runChapter').disabled=dirty||running||!data.suwayomi.chapter_providers.includes($('translator').value)||!data.providers[$('translator').value].configured
  $('save').disabled=running
 }
 function fill(){
  for(const [k,v] of Object.entries(data.suwayomi.profile)){
-  if(k==='restore')$(k).checked=v
+  if($(k).type==='checkbox')$(k).checked=v
   else $(k).value=v??''
  }
  dirty=false;refresh()
@@ -111,9 +142,11 @@ function fill(){
 function addresses(){
  const kind=$('address').value
  const base=kind==='container'?'http://'+data.suwayomi.container_ip+':8765':kind==='dns'?'http://manga-rknpu:8765':location.origin
+ $('chapter').value=base+'/translate/batch'
  for(const k of ['translate','upscale'])$(k).value=base+'/'+k
  $('hint').textContent={container:'适用于同一 Docker 网桥。重建容器后 IP 可能变化，请重新核对。',dns:'仅适用于两个容器位于同一个支持 DNS 的自定义网络。',local:'用于浏览器或本机调试。Suwayomi 容器内的 127.0.0.1 指向它自己。'}[kind]
 }
+$('page_parallel').oninput=$('batch_limit').oninput=()=>{dirty=true;$('status').textContent='有未保存的修改';refresh()}
 $('address').onchange=addresses
 for(const btn of document.querySelectorAll('[data-copy]'))btn.onclick=async()=>{
  const field=$(btn.dataset.copy)
@@ -133,7 +166,7 @@ $('form').onsubmit=async e=>{
  for(const k of Object.keys(data.suwayomi.profile)){
   const x=$(k)
   if(x.disabled && k.startsWith("pre_") && x.type==="number"){profile[k]=data.suwayomi.profile[k];continue}
-  profile[k]=k==='restore'?x.checked:x.type==='number'?(x.value===''?(k==='font_size_offset'?0:null):Number(x.value)):['detection_size','inpainting_size','sd_steps'].includes(k)?Number(x.value):x.value
+  profile[k]=x.type==='checkbox'?x.checked:x.type==='number'?(x.value===''?(k==='font_size_offset'?0:null):Number(x.value)):['detection_size','inpainting_size','sd_steps'].includes(k)?Number(x.value):x.value
  }
  $('save').disabled=true
  try{
@@ -142,6 +175,32 @@ $('form').onsubmit=async e=>{
   if(!res.ok)throw Error(v.detail)
   data=v;fill();$('status').textContent='已保存，下次请求生效'
  }catch(e){$('status').textContent=e.message}finally{refresh()}
+}
+function resetChapter(){
+ const link=$('chapterDownload')
+ if(!link.hidden)URL.revokeObjectURL(link.href)
+ link.hidden=true
+ $('chapterStatus').textContent=''
+}
+$('pages').onchange=resetChapter
+$('runChapter').onclick=async()=>{
+ resetChapter()
+ const files=Array.from($('pages').files).sort((a,b)=>a.name.localeCompare(b.name,'zh',{numeric:true}))
+ const zip=files.some(f=>/\.(zip|cbz)$/i.test(f.name))
+ const status=$('chapterStatus')
+ if(!files.length || (zip && files.length!==1)){status.textContent='请选择多张图片或一个压缩包';return}
+ if(files.reduce((sum,f)=>sum+f.size,0)>128*1024**2){status.textContent='整包上传不能超过 128 MiB';return}
+ const form=new FormData()
+ for(const file of files)form.append(zip?'archive':'images',file)
+ running=true;$('pages').disabled=true;refresh()
+ status.textContent='整话处理中，请稍候…'
+ try{
+  const r=await fetch('/translate/batch',{method:'POST',body:form})
+  if(!r.ok)throw Error(r.status===413?'整包上传或解压后图片总量超过限制，请检查整包大小':(await r.json()).detail||'整话处理失败')
+  const link=$('chapterDownload')
+  link.href=URL.createObjectURL(await r.blob());link.hidden=false
+  status.textContent=(r.headers.get('X-Page-Mode')==='parallel'?'三核心整页并行':'逐页处理')+' · '+r.headers.get('X-Page-Count')+' 页 · '+r.headers.get('X-Batch-Count')+' 组 · '+r.headers.get('X-Region-Count')+' 个文本框 · 翻译请求 '+r.headers.get('X-Translation-Requests')+' 次 · '+(Number(r.headers.get('X-Elapsed-Ms'))/1000).toFixed(2)+' 秒'
+ }catch(e){status.textContent=e.message}finally{running=false;$('pages').disabled=false;refresh()}
 }
 function clearImages(){
  for(const id of ['srcImg','dstImg'])if($(id).src)URL.revokeObjectURL($(id).src)

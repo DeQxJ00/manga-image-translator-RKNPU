@@ -6,7 +6,7 @@
 
 独立放大和翻译前放大的最大宽度均默认为 1200 px，可分别清空取消限制。`/upscale` 可按原图宽度和高度设置像素范围，含上下限。留空的维度不参与判断。默认所有已填维度都须满足，也可选任一满足。未匹配时原样返回图片，响应头为 `X-Suwayomi-Result: skipped-size`。`/translate` 的翻译前放大有独立的同类条件，未匹配时跳过放大并继续翻译原图。
 
-在导航栏打开 [Suwayomi API](http://127.0.0.1:8765/settings/api)，设置两条专用接口的默认参数。点击保存后，下一次请求生效。翻译密钥和代理沿用服务端配置。NPU 核心模式按模型共享，在「模型选择与设置」保存后，网页翻译、原版 API、Suwayomi 的 `/translate` 和 `/upscale` 使用同一模型时都会采用该模式。原来的 `/translate/image`、`/translate/with-form/*`、流式和批量接口仍按各自请求配置运行。
+在导航栏打开 [Suwayomi API](http://127.0.0.1:8765/settings/api)，设置单图和整话接口的默认参数。点击保存后，下一次请求生效。翻译密钥和代理沿用服务端配置。NPU 核心模式按模型共享，在「模型选择与设置」保存后，网页翻译、原版 API、Suwayomi 的 `/translate` 和 `/upscale` 使用同一模型时都会采用该模式。原来的 `/translate/image`、`/translate/with-form/*`、流式和批量接口仍按各自请求配置运行。
 
 | 请求 | 处理 |
 |---|---|
@@ -21,6 +21,23 @@ curl -f -D - -F 'image=@input/22.jpg' http://127.0.0.1:8765/upscale -o upscaled.
 ```
 
 仅上传静态 JPEG、PNG 或 WebP，最多 16 MiB、1200 万像素、单边 8192 像素。放大后上限为 1600 万像素。合法图片处理成功时返回 PNG。没有可翻译文本、缺少翻译配置或处理失败时原样返回上传文件。响应头 `X-Suwayomi-Result` 区分 translated、upscaled、no-text、unchanged、not-configured 和 fallback，`X-Elapsed-Ms` 表示服务端耗时。无效或不受支持的上传会返回 4xx。
+
+### 整话翻译
+
+整话接口默认开启三核心整页并行，按原始页码固定分配 NPU 核心，覆盖单模型核心模式。适用于 Default 1536、48px CTC、AOT，放大关闭或使用 waifu2x。冷启动至少 3 页且每组上限至少 3，容器内存上限至少 7 GiB。仅处理放大后不超过 1536×2048、长宽比不超过 2 的竖页或方页，最大一组像素预算 4800 万。其他配置、内存不足或预加载失败则回退到逐页处理。响应头 `X-Page-Mode` 返回 `parallel` 或 `serial`。
+
+常用 RKNN 实例跨组复用，整话合成结束后空闲 60 秒再释放。兼容的整话请求及 waifu2x 放大可复用并重新计时。切换到其他任务、异常退出或服务关闭会提前清理。等待翻译和处理过程中不计空闲时间。
+
+在 Suwayomi API 设置页选择已配置的 OpenAI 兼容服务，设置每次合并提交给翻译服务的页数上限（默认 18，可设 1–100），保存后可试跑。整话客户端调用 `POST /translate/batch`。Suwayomi 的单图转换规则继续使用 `/translate` 或 `/upscale`，不会自动合并逐页请求。
+
+```bash
+curl -f -F 'images=@01.jpg' -F 'images=@02.png' http://127.0.0.1:8765/translate/batch -o chapter.zip
+curl -f -F 'batch_limit=12' -F 'archive=@chapter.cbz' http://127.0.0.1:8765/translate/batch -o chapter.zip
+```
+
+多张 `images` 按上传顺序处理。网页试跑先按文件名自然排序。单个 `archive` 支持未加密的 ZIP 或 CBZ，按路径自然排序，读取 JPEG、PNG、WebP，跳过隐藏文件和其他类型。请求和解压后的图片合计各限 128 MiB，整话接口不按单页文件大小或总页数拒绝上传。整包超限返回 413。已有整话任务时返回 429。
+
+整话沿用翻译前放大条件、检测、OCR、修复和排版设置。按原始页序分组，每组有文字时仅合并提交一次翻译，整组无文字则跳过翻译。默认上传 40 页分为 18、18、4 页，最后返回一个完整 ZIP。客户端可提交可选的 multipart 正整数字段 `batch_limit`，与服务器配置取较小值，仅对本次请求生效。例如传 12 时这 40 页按 12、12、12、4 页处理。响应头 `X-Batch-Limit` 和 `X-Batch-Count` 分别表示实际每组上限和分组数。模型上下文或输出长度不足、编号不完整或重复时返回 502，不自动重试。返回 ZIP 内为 `0001.png` 起的连续页码，无文字页保留位置。响应头 `X-Page-Count`、`X-Region-Count`、`X-Translation-Requests`、`X-Elapsed-Ms` 分别记录页数、文本框数、翻译请求次数和总耗时。客户端请为整话预留足够的等待时间。
 
 ### 在 Suwayomi 中使用
 
