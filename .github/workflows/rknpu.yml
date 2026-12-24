@@ -24,9 +24,11 @@ permissions:
 jobs:
   arm64:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check shell scripts
         run: |
           bash -n rknpu.sh
@@ -38,3 +40,55 @@ jobs:
         run: |
           bash rknpu.sh test
           docker run --rm --network none manga-rknpu:rock5b --help
+
+      - name: Export tested ARM64 image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          set -eo pipefail
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' manga-rknpu:rock5b)" = linux/arm64
+          docker save manga-rknpu:rock5b | gzip -1 > "$RUNNER_TEMP/rknpu.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: rknpu-arm64
+          path: ${{ runner.temp }}/rknpu.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: arm64
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: rknpu-ghcr-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rknpu-arm64
+      - name: Load tested image
+        run: docker load --input rknpu.tar.gz
+      - name: Publish to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker tag manga-rknpu:rock5b "$image:sha-$GITHUB_SHA"
+          docker push "$image:sha-$GITHUB_SHA"
+          echo "Published \`$image:sha-$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          # An older build or rerun must not roll back latest.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            docker tag manga-rknpu:rock5b "$image:latest"
+            docker push "$image:latest"
+            echo "Published \`$image:latest\`" >> "$GITHUB_STEP_SUMMARY"
+          fi

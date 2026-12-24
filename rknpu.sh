@@ -22,6 +22,10 @@ case "$action" in
     if [[ $# == 1 && $1 == --offline ]]; then
       flags=(--network none --build-arg PIP_NO_INDEX=1)
     elif (( $# )); then usage; exit 2; fi
+    if [[ -n ${GITHUB_REPOSITORY:-} && -n ${GITHUB_SHA:-} ]]; then
+      flags+=(--label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
+              --label "org.opencontainers.image.revision=$GITHUB_SHA")
+    fi
     exec docker build "${flags[@]}" -t "$RKNPU_IMAGE" -f docker/rknpu/Dockerfile . ;;
   test)
     exec docker run --rm --pull=never --network none --entrypoint python \

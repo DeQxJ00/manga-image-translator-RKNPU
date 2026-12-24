@@ -10,6 +10,10 @@ This fork runs manga text detection, recognition and optional text removal on th
 
 Open `/settings/api` for settings, `/suwayomi/docs` for Swagger UI and `/suwayomi/openapi.json` for the OpenAPI schema. Single-page clients must migrate from `/translate` to `/translate/single`. Use `/translate/batch` for chapters and `/upscale` for image enlargement. Submit asynchronous requests to `/translate/jobs/single` or `/translate/jobs/batch` and track them at `/settings/jobs`.
 
+## GHCR image
+
+After the first successful main branch publication, set `export RKNPU_IMAGE=ghcr.io/deqxj00/manga-image-translator-rknpu:latest` and run `docker pull "$RKNPU_IMAGE"` to skip the local build. Pin `sha-<full commit SHA>` for repeatable deployments. The Linux ARM64 image excludes model files. Pull requests run checks only.
+
 ## Run on the board
 
 Install Docker and a working RKNPU kernel driver. Supply a matching `models/librknnrt.so`, RKNN graphs under `models/rknpu/` and trusted OCR checkpoints and alphabets under `models/ocr/`. These artifacts are not bundled. The tested Default detector canvases are 2048×1536 and 1536×2048 after padding.

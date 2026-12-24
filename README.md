@@ -28,6 +28,13 @@ bash rknpu.sh build
 bash rknpu.sh test
 ```
 
+[GitHub Actions](https://github.com/DeQxJ00/manga-image-translator-RKNPU/actions/workflows/rknpu.yml) 首次发布成功后，可将上面的构建步骤替换为以下命令，在同一个终端中继续执行后续步骤。镜像仅支持 Linux ARM64，模型仍需单独准备。见 [GHCR 发布与版本选择](docker/rknpu/README.md#github-actions)。
+
+```bash
+export RKNPU_IMAGE=ghcr.io/deqxj00/manga-image-translator-rknpu:latest
+docker pull "$RKNPU_IMAGE"
+```
+
 将[模型目录](docker/rknpu/README.md#模型布局)单独放在仓库旁边的 `manga-image-translator-RKNPU-models/`，并在板上设置下方的 `MODEL_DIR`。未设置时默认读取仓库根目录下的 `models/`。把自己的图片放进 `input/`。下例用 `22.jpg` 演示，替换为实际文件名。文件名相对于输入目录。
 
 ```bash

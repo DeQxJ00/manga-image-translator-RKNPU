@@ -76,7 +76,19 @@ Docker 将整个模型目录只读挂载到 `/app/models`。不设置变量时�
 
 [`RKNPU worker`](../../.github/workflows/rknpu.yml) 使用 ARM64 runner。修改推理代码、Web、字体、Docker 构建文件、启动脚本或工作流时，push 和 pull request 会触发构建。也可从 Actions 页面手动运行。
 
-工作流执行在线构建、断网单元测试和命令行帮助检查。它不连接 RK3588 硬件，不包含模型，不向镜像仓库发布镜像。上游 Docker Hub 发布流程只在上游仓库运行。
+工作流在 Linux ARM64 上在线构建，断网运行单元测试和命令行帮助检查。它不连接 RK3588 硬件，不包含模型。PR 和其他分支仅执行检查。推送触发构建的改动到 main，或在 Actions → RKNPU worker → Run workflow 选择 main，测试成功后发布同一份镜像到 GHCR。
+
+- 每次发布生成 `ghcr.io/deqxj00/manga-image-translator-rknpu:sha-<完整提交SHA>`，适合固定版本和回退。
+- 仅当发布的提交仍是 main 当前提交时更新 `latest`，避免重新运行旧构建覆盖新版。
+- 发布任务使用仓库自带的 `GITHUB_TOKEN` 和 `packages: write`，无需配置 Docker Hub 密钥。首次发布后请检查 GitHub Packages 可见性。需要匿名拉取时，在包设置中将可见性改为 Public。私有包需先登录 GHCR 并具备读取权限。
+- 部署时可将 Compose 的 `image` 设为下方镜像地址。若现有配置设置了 `pull_policy: never`，请先手动拉取并核对本地镜像标签。保留原有模型、配置、设备和输出挂载。
+
+```bash
+export RKNPU_IMAGE=ghcr.io/deqxj00/manga-image-translator-rknpu:latest
+docker pull "$RKNPU_IMAGE"
+export MODEL_DIR="$PWD/../manga-image-translator-RKNPU-models"
+bash rknpu.sh serve
+```
 
 ## 单元测试
 
