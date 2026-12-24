@@ -5,12 +5,18 @@ from time import perf_counter
 from .report import record
 from .settings import cores, mode
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
+from contextvars import ContextVar, copy_context
+
+page_core = ContextVar("page_core", default=None)
+sessions = ContextVar("resident_sessions", default=None)
 
 
 def distribute(name, jobs, worker):
     """One private RKNN context per worker, disjoint ordered job subsets."""
     if not jobs:
+        return
+    if page_core.get() is not None:
+        worker(page_core.get(), jobs)
         return
     masks = cores(name, len(jobs))
     if len(masks) == 1:
@@ -80,6 +86,13 @@ class Session:
         self.mask = mask
         if mask not in (1, 2, 4, 7):
             raise ValueError("MANGA_RKNPU_CORE must be 1, 2, 4 or 7")
+        cache = sessions.get()
+        self.borrowed = False
+        if cache is not None:
+            model = cache.get((self.name, self.shape, self.count, mask))
+            if model is not None:
+                self.borrowed = True
+                return model
         if not self.path.is_file():
             raise FileNotFoundError(self.path)
         self.lib = library()
@@ -92,6 +105,8 @@ class Session:
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        if self.borrowed:
+            return
         code = self.lib.rknn_destroy(self.ctx)
         self.ctx = c.c_uint64()
         if exc_type is None:

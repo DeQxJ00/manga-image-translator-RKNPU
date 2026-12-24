@@ -102,7 +102,18 @@ def validate_profile(payload):
     return profile.model_dump()
 
 
-def enlarge(image, key, data):
+def enlarge(image, key, data, cache=None):
+    if cache and cache.models:
+        if key != "waifu2x":
+            cache.release()
+        else:
+            from .runtime import sessions
+            with cache.task():
+                token = sessions.set(cache.models)
+                try:
+                    return enlarge(image, key, data)
+                finally:
+                    sessions.reset(token)
     token = settings.current.set(data)
     try:
         return upscale.upscale(image, key, upscale.PROFILES[key][1])
@@ -155,7 +166,7 @@ def mount(app, executor):
                     return reply("skipped-size")
                 # Serialize with translation on the same board worker. No OCR or provider calls.
                 output = await asyncio.get_running_loop().run_in_executor(
-                    executor.pool, enlarge, image, profile.upscaler, data)
+                    executor.pool, enlarge, image, profile.upscaler, data, getattr(executor, "residents", None))
             return reply("translated" if translate else "upscaled", await asyncio.to_thread(png, output))
         except Exception as exc:
             LOG.warning("Suwayomi %s failed (%s), preserving original", req.url.path, type(exc).__name__)

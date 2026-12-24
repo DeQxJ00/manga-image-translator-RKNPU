@@ -9,6 +9,68 @@ from manga_translator.rknpu import runtime, vision
 from manga_translator.detection.default import DefaultDetector, RockchipDefaultDetector
 
 
+class ResidentTests(unittest.TestCase):
+    def test_idle_generation(self):
+        from unittest.mock import Mock
+        from manga_translator.rknpu import resident
+        cache = resident.Residents(Mock())
+        close = Mock()
+        cache.stack.callback(close)
+        cache.models["test"] = 1
+        with patch.object(resident, "Timer") as timer:
+            with cache.task():
+                timer.assert_not_called()
+            timer.assert_called_once_with(60, cache.enqueue, (cache.generation,))
+            stale = cache.generation
+            with cache.task():
+                timer.return_value.cancel.assert_called_once()
+                cache.expire(stale)
+                close.assert_not_called()
+            cache.expire(stale)
+            close.assert_not_called()
+            cache.expire(cache.generation)
+            close.assert_called_once()
+            self.assertFalse(cache.models)
+
+    def test_resident_reuse(self):
+        from unittest.mock import Mock
+        from manga_translator.rknpu import resident
+        cache = resident.Residents(Mock())
+        with patch.object(resident, 'Session') as session:
+            cache.warm(True)
+            cache.warm(True)
+            self.assertEqual(session.call_count, 15)
+            with self.assertRaises(ValueError), cache.task():
+                raise ValueError()
+            self.assertFalse(cache.models)
+            self.assertEqual(session.return_value.__exit__.call_count, 15)
+
+    def test_page_core_assignment(self):
+        from unittest.mock import Mock
+        from manga_translator.rknpu import resident
+        cache = resident.Residents(Mock())
+        jobs = list(range(8))
+        seen = {}
+        async def run(i):
+            seen[i] = runtime.page_core.get()
+        with patch.object(resident, "Session"):
+            try:
+                cache.warm(False)
+                cache.dispatch(jobs, 1, run)
+                self.assertEqual(seen, {i: 1 << ((i+1) % 3) for i in jobs})
+            finally:
+                cache.release()
+
+    def test_resident_handle_borrow(self):
+        sentinel = object()
+        token = runtime.sessions.set({("aot", (256, 256, 4), 1, 2): sentinel})
+        try:
+            with runtime.Session("aot", (256, 256, 4), core=2) as model:
+                self.assertIs(model, sentinel)
+        finally:
+            runtime.sessions.reset(token)
+
+
 class BackendTest(unittest.TestCase):
     def test_settings_secrets_and_proxy(self):
         from tempfile import TemporaryDirectory
