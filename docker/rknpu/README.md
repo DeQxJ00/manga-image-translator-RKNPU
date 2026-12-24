@@ -1,5 +1,7 @@
 # Rock 5B Docker 推理
 
+**实测环境** 为 Radxa ROCK 5B（Rockchip RK3588）、Linux ARM64 和 Docker。详见[单核与三核板端测试](../../README.md#rock-5b-实测)。其他开发板和芯片的兼容性尚未验证。
+
 适用 RK3588、Linux arm64 和已加载的 RKNPU 驱动。当前提供批量文字检测、识别和可选的文字擦除，输出 JSON、清理后的 PNG 和掩码。批处理命令不调用翻译服务，不做排版。原版 Web 服务支持翻译和排版。主项目未设置 `MANGA_RKNPU=1` 时继续使用原有模型。
 
 ## 构建和运行

@@ -1,12 +1,21 @@
 # Manga Image Translator · RKNPU
 
-**在 Rock 5B 上用 RK3588 NPU 检测、识别和擦除漫画文字。** 使用 ARM64 Docker 运行，推理期间无需联网。已在 Rock 5B 上用五张日文漫画整页验证 OCR48 与 AOT。
+**实测平台为 Radxa ROCK 5B（Rockchip RK3588），运行 Linux ARM64 和 Docker。** 本仓库的板端测试数据来自这台设备。其他开发板和芯片需要另行验证驱动、RKNN 模型和运行库的兼容性。
 
 [English](README_EN.md) · [模型文件清单](docker/rknpu/README.md#模型布局) · [实测与限制](#rock-5b-实测) · [反馈问题](https://github.com/DeQxJ00/manga-image-translator-RKNPU/issues)
 
-> **当前阶段**　容器输出文字、坐标和可选的无字图。运行 `bash rknpu.sh serve` 启动 [原版 Web 和 API](docker/rknpu/WEB.md)。支持自定义 OpenAI 兼容接口、有道和百度。未配置翻译服务时保留原文并排版。RKNN 模型、OCR 权重和 `librknnrt.so` 需要另行准备，仓库和镜像均不包含这些文件。
+命令行支持离线检测、OCR 和可选的文字擦除。运行 `bash rknpu.sh serve` 可启动[原版 Web 和 API](docker/rknpu/WEB.md)，进行图片放大、翻译、修复和排版。使用远程翻译时需连接对应服务。RKNN 模型、OCR 权重和 `librknnrt.so` 需要另行准备，仓库和镜像均不包含这些文件。
 
-[Suwayomi API 设置与接入](docker/rknpu/WEB.md#suwayomi-api) 支持整页翻译和仅放大，使用独立的服务端参数。
+### Suwayomi 接入
+
+[Suwayomi API 设置与接入](docker/rknpu/WEB.md#suwayomi-api)支持单页翻译、整话分组翻译和独立放大。旧客户端请将单页地址从 `/translate` 改为 `/translate/single`。
+
+| 用途 | 路径 |
+|---|---|
+| 服务设置与专用 Swagger 文档 | `/settings/api`、`/suwayomi/docs`、`/suwayomi/openapi.json` |
+| 同步单页、整话、仅放大 | `POST /translate/single`、`POST /translate/batch`、`POST /upscale` |
+| 异步单页和整话 | `POST /translate/jobs/single`、`POST /translate/jobs/batch` |
+| 任务管理与进度查询 | `/settings/jobs`、`GET /translate/jobs/{id}` |
 
 ## 快速开始
 
@@ -45,11 +54,14 @@ bash rknpu.sh run --ocr 48px --erase 22.jpg
 | CTC | `--ocr 48px_ctc`。NPU 图像特征，CPU 识别头 |
 | 文字擦除 | `--erase`。CTD 掩码和分块 AOT 均使用 NPU |
 | Web 和 API 修复 | Default（AOT）、LaMa MPE、LaMa Large、Stable Diffusion（6 或 50 步）。见[模型准备](docker/rknpu/WEB.md#修复模型) |
-| 待接入 | Manga OCR、上色与超分 |
+| Web 和 API 放大 | [五种超分模型](docker/rknpu/README.md#web-超分辨率放大)，支持独立放大或按尺寸条件在翻译前放大 |
+| 待接入 | Manga OCR、上色 |
 
 OCR 的动态注意力、束搜索和文本整理仍用 CPU。Web 支持 Default、CTD、PaddleOCR 和 CRAFT 检测，也可选择 None 关闭检测，长边可选 1024、1536、2048、2560。超出固定画布时使用重叠分块。预检只检查设备、镜像和模型文件，实际推理才能确认画布与运行库兼容。
 
 ## Rock 5B 实测
+
+### RK3588 单核命令行测试
 
 单个 NPU 核心，5 张完整页面，174 个文字框，162 个通过 OCR48 置信度过滤。以下是一次批量运行的阶段计时，不含 Docker 启动。OCR 阶段包含首次权重加载，擦除阶段包含保存 PNG。
 
@@ -58,9 +70,15 @@ OCR 的动态注意力、束搜索和文本整理仍用 CPU。Web 支持 Default
 | Default 检测 | 23.07 秒 | 4.61 秒 |
 | OCR48 | 58.15 秒 | 11.63 秒 |
 | CTD + AOT | 60.44 秒 | 12.09 秒 |
-| **完整流程** | **141.66 秒** | **28.33 秒** |
+| **检测、识别与擦除合计** | **141.66 秒** | **28.33 秒** |
 
 与同一块板上的独立测试程序相比，五页坐标和识别文本全部一致，修复图逐像素一致。这衡量迁移前后的一致性，不代表文字识别正确率。OCR32 和 CTC 各另测了第 22 页。详见[逐页记录](docker/rknpu/benchmarks.json)。
+
+### RK3588 三核整话测试
+
+在同一台 ROCK 5B 上用 Chapter 40 的 30 页测试，采用 waifu2x CUnet ×2、Default 1536、48px CTC 和 AOT，按 18 页和 12 页分两组。三核固定轮转整页用时 **387.02 秒**，其中远程翻译 67.18 秒，本地处理 319.83 秒。该测试包含放大、翻译和排版，与上方五页命令行测试的模型和计时范围不同。
+
+另取前 6 页的 648 次固定推理输入回放，整页轮转耗时 40.90 秒，跨页共享任务队列耗时 36.93 秒。这组数据仅覆盖模型推理及调度，不含翻译、图像前后处理和排版。共享队列为实验方案，当前整话三核模式仍按页固定轮转。适用条件见[整话翻译](docker/rknpu/WEB.md#整话翻译)。
 
 ## 部署与开发
 

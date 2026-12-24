@@ -1,5 +1,7 @@
 # 原版 Web 和 API · Rock 5B
 
+**实测环境** 为 Radxa ROCK 5B（Rockchip RK3588）、Linux ARM64 和 Docker。详见[单核与三核板端测试](../../README.md#rock-5b-实测)。其他开发板和芯片的兼容性尚未验证。
+
 服务直接加载原项目的 `server/index.html`、`server/main.py`、任务队列和 `MangaTranslator`。单个进程内的执行器串行处理图片，检测、OCR 和 AOT 调用 RKNN。页面脚本、样式与图标沿用上游 CDN，浏览器需要能访问这些资源。
 
 ## Suwayomi API

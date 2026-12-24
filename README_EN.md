@@ -2,7 +2,13 @@
 
 [中文](README.md) · [Model inventory](docker/rknpu/README.md#模型布局) · [Upstream application](README_UPSTREAM.md)
 
+**Tested on a Radxa ROCK 5B (Rockchip RK3588) running ARM64 Linux and Docker.** Other boards and SoCs have not been verified.
+
 This fork runs manga text detection, recognition and optional text removal on the Rock 5B (RK3588) using ARM64 Docker. Run `bash rknpu.sh serve` for the [Web UI and HTTP API](docker/rknpu/WEB.md). The service binds to 127.0.0.1:8765. The upstream UI and translation API default to re-rendering the original text. Configure a custom OpenAI-compatible endpoint, Youdao or Baidu with your own credentials.
+
+## Suwayomi
+
+Open `/settings/api` for settings, `/suwayomi/docs` for Swagger UI and `/suwayomi/openapi.json` for the OpenAPI schema. Single-page clients must migrate from `/translate` to `/translate/single`. Use `/translate/batch` for chapters and `/upscale` for image enlargement. Submit asynchronous requests to `/translate/jobs/single` or `/translate/jobs/batch` and track them at `/settings/jobs`.
 
 ## Run on the board
 
@@ -22,5 +28,7 @@ bash rknpu.sh run --ocr 48px --erase 22.jpg
 The worker writes `output/22.json` with coordinates and text. With `--erase` it also writes `22.mask.png` and `22.clean.png`. CTD masks can cover unrecognized text. Keep the source images. Existing outputs with the same basename are replaced.
 
 Choose `48px`, `32px` or `48px_ctc`. Dynamic attention and beam search still use the CPU. See [environment overrides](docker/rknpu/example.env) and [five-page results](docker/rknpu/benchmarks.json). On one NPU core, five pages took 141.66 seconds including OCR48 and removal. This measures one run and excludes container startup.
+
+A separate [30-page chapter test](README.md#rock-5b-实测) on the RK3588 used three NPU cores with round-robin page assignment. It took 387.02 seconds including 67.18 seconds of remote translation. The chapter run included upscaling and typesetting and used different models from the five-page CLI test.
 
 Based on [manga-image-translator](https://github.com/zyddnys/manga-image-translator). [GPL-3.0](LICENSE).

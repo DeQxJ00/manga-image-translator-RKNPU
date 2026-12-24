@@ -2,4 +2,6 @@
 
 [中文首页与快速开始](README.md) · [Web 与 API](docker/rknpu/WEB.md) · [模型清单与部署](docker/rknpu/README.md) · [原项目中文说明](README_UPSTREAM_CN.md)
 
-当前 Rock 5B 容器支持检测、OCR 和可选擦除，模型需另行准备。请从中文首页的 `bash rknpu.sh build` 开始。
+**实测平台为 Radxa ROCK 5B（Rockchip RK3588），运行 Linux ARM64 和 Docker。** [板端实测](README.md#rock-5b-实测)包含五页单核检测、识别与擦除，以及三核整话翻译。其他开发板和芯片尚未验证。
+
+模型需另行准备。请从中文首页的 `bash rknpu.sh build` 开始。启动 Web 后，可从 [Suwayomi API 设置页](docker/rknpu/WEB.md#suwayomi-api)进入专用接口文档 `/suwayomi/docs`，查看单页、整话、放大和异步任务接口。
