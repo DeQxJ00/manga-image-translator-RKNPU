@@ -14,7 +14,9 @@ docker logs --tail 20 manga-rknpu
 
 离线构建使用 `bash rknpu.sh build --offline`。除了 requirements.txt 的预编译依赖，需在 wheels 内准备适用于 Python 3.11 ARM64 的 PyHyphen 4.0.4 和 Dockerfile 指定提交编译的 pydensecrf 1.0.post1。
 
-服务没有账号认证，仅绑定板端 127.0.0.1，端口可用 RKNPU_PORT 修改。在电脑上运行并保持 SSH 连接。
+服务没有账号认证。Compose 若发布 `8765:8765`，可直接通过 `http://板端IP:8765/settings/translation` 管理配置。所有能访问端口的设备都能修改设置，请仅在可信网络使用。
+
+使用 `rknpu.sh serve` 时默认仅绑定板端 127.0.0.1，端口可用 RKNPU_PORT 修改。在电脑上运行并保持 SSH 连接。
 
 ```sh
 ssh -NT -L 127.0.0.1:8765:127.0.0.1:8765 rock5b

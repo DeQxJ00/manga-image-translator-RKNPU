@@ -116,11 +116,10 @@ admin.mount(app, executor)
 
 
 @app.middleware("http")
-async def local_only(request, call_next):
-    if request.url.path.startswith(("/settings", "/api/settings")):
-        if request.url.hostname not in ("127.0.0.1", "localhost", "::1") or (
-                request.method != "GET" and request.headers.get("x-board-settings") != "1"):
-            return JSONResponse({"detail": "Local settings only"}, status_code=403)
+async def check_requests(request, call_next):
+    if (request.url.path.startswith(("/settings", "/api/settings"))
+            and request.method != "GET" and request.headers.get("x-board-settings") != "1"):
+        return JSONResponse({"detail": "Missing settings header"}, status_code=403)
     origin = request.headers.get("origin")
     if origin and origin != f"http://{request.headers['host']}":
         return JSONResponse({"detail": "Cross-origin request denied"}, status_code=403)
