@@ -4,6 +4,7 @@
     ['models', '模型选择与设置'],
     ['guide', '模型对比'],
     ['api', 'Suwayomi API'],
+    ['jobs', '异步任务'],
   ]
   const bar = document.createElement('header')
   bar.className = 'site-header'

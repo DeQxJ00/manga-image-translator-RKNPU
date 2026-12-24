@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>异步任务 · RKNPU</title>
+<link rel="stylesheet" href="/settings/common.css">
+<style>
+main{max-width:960px;margin:auto}
+article,form{background:white;border:1px solid var(--line);border-radius:14px;padding:18px;margin:14px 0}
+.row,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.row strong{margin-right:auto}
+button,select,a.action{font:inherit;color:var(--accent);background:white;border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;text-decoration:none}
+button[type=submit]{background:var(--accent);color:white}
+input{min-width:0;flex:auto}
+small,p{color:var(--muted);overflow-wrap:anywhere}
+progress{width:100%;accent-color:var(--accent)}
+#message{color:#a33921}
+</style>
+<body><script src="/settings/navigation.js"></script>
+<main>
+<h1>异步翻译任务</h1>
+<p>仅列出通过 /translate/jobs 提交的任务。采用 <a href="/settings/api">Suwayomi API 设置</a>，关闭网页后继续执行。任务结束后保留 60 分钟，服务重启会清空记录和结果。</p>
+<form id="submitJob">
+<select aria-label="任务类型" id="kind"><option value="single">单页翻译</option><option value="batch">整话翻译</option></select>
+<input type="file" required id="files" aria-label="选择图片或整话压缩包" accept=".jpg,.jpeg,.png,.webp">
+<button type="submit">提交任务</button>
+</form>
+<p id="message" role="alert"></p>
+<div class="row"><strong id="count">正在读取任务…</strong><small>每 2 秒刷新 · 进度按已合成页数计算</small></div>
+<section id="list"></section>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const root='/translate/jobs'
+const labels={queued:'排队中',running:'执行中',cancelled:'已取消',cancelling:'等待停止',completed:'已完成',failed:'失败',preparing:'放大、检测与识别',loading:'加载',translating:'翻译',inpainting:'修复',rendering:'排版',compositing:'修复与排版',packing:'打包',saving:'保存',detection:'文字检测',ocr:'文字识别',upscaling:'放大'}
+async function request(path='',options={}){
+ const r=await fetch(root+path,{cache:'no-store',...options})
+ const data=await r.json()
+ if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'请求失败 '+r.status)
+ return data
+}
+$('kind').onchange=()=>{
+ const batch=$('kind').value==='batch'
+ $('files').value=''
+ $('files').multiple=batch
+ $('files').accept='.jpg,.jpeg,.png,.webp'+(batch?',.zip,.cbz':'')
+}
+$('submitJob').onsubmit=async e=>{
+ e.preventDefault()
+ const kind=$('kind').value, files=Array.from($('files').files)
+ const form=new FormData()
+ if(kind==='single')form.append('image',files[0])
+ else if(files.some(f=>/\.(zip|cbz)$/i.test(f.name))){
+  if(files.length!==1){$('message').textContent='请选择一个压缩包或多张图片';return}
+  form.append('archive',files[0])
+ }else files.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})).forEach(f=>form.append('images',f))
+ const button=e.submitter||$('submitJob').querySelector('button')
+ button.disabled=true
+ try{
+  await request('/'+kind,{method:'POST',body:form})
+  $('files').value=''
+  $('message').textContent=''
+  await refresh()
+ }catch(err){$('message').textContent=err.message}
+ finally{button.disabled=false}
+}
+function card(j){
+ const item=document.createElement('article')
+ item.innerHTML='<div class="row"><strong></strong><span></span></div><progress></progress><small></small>'
+ const row=item.firstChild
+ row.querySelector('strong').textContent=(j.kind==='single'?'单页':'整话')+' · '+labels[j.status]
+ const detail=j.status==='running'?(labels[j.stage]||j.stage):j.status==='queued'?'异步队列第 '+j.queue_position+' 位':''
+ row.querySelector('span').textContent=detail
+ const bar=item.querySelector('progress')
+ bar.max=j.pages_total
+ if(j.kind==='batch'||j.status!=='running')bar.value=j.pages_completed
+ item.querySelector('small').textContent=j.pages_completed+' / '+j.pages_total+' 页 · '+j.elapsed_seconds+' 秒 · '+j.id
+ if(j.status==='completed'){
+  const link=document.createElement('a')
+  link.href=root+'/'+j.id+'/result'
+  link.className='action'
+  link.textContent='下载结果'
+  row.append(link)
+ }
+ const active=['queued','running','cancelling'].includes(j.status)
+ const button=document.createElement('button')
+ button.textContent=active?'取消':'删除'
+ button.disabled=j.status==='cancelling'
+ button.onclick=async()=>{
+  if(!confirm('确认'+button.textContent+'此任务？'))return
+  try{
+   await request('/'+j.id+(active?'/cancel':''),{method:active?'POST':'DELETE'})
+   $('message').textContent=''
+   await refresh()
+  }catch(err){$('message').textContent=err.message}
+ }
+ row.append(button)
+ return item
+}
+let sequence=0
+async function refresh(){
+ const current=++sequence
+ try{
+  const jobs=await request()
+  if(sequence!==current)return
+  $('count').textContent=jobs.length?'共 '+jobs.length+' 个任务':'暂无异步任务'
+  $('list').replaceChildren(...jobs.map(card))
+ }catch(err){$('count').textContent='读取失败，正在重试'}
+}
+refresh()
+setInterval(()=>{if(!document.hidden)refresh()},2000)
+</script></body></html>

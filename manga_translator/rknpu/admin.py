@@ -92,6 +92,10 @@ def mount(app, executor):
             raise HTTPException(404)
         return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
 
+    @app.get("/settings/jobs", include_in_schema=False)
+    async def jobs_page():
+        return FileResponse(server / "jobs.html", headers={"Cache-Control": "no-store"})
+
     @app.get("/settings/navigation.js", include_in_schema=False)
     async def navigation():
         return FileResponse(server / "navigation.js", media_type="text/javascript",
