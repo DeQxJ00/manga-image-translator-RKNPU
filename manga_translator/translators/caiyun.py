@@ -25,7 +25,11 @@ class CaiyunTranslator(CommonTranslator):
 
     def __init__(self):
         super().__init__()
-        if not CAIYUN_TOKEN:
+        from ..rknpu.settings import connection
+        cfg = connection("caiyun")
+        self.token = cfg["key"] if cfg else CAIYUN_TOKEN
+        self.proxy = cfg["proxy"] if cfg else None
+        if not self.token:
             raise MissingAPIKeyException('Please set the CAIYUN_TOKEN environment variables before using the caiyun translator.')
 
     async def _translate(self, from_lang, to_lang, queries):
@@ -39,7 +43,7 @@ class CaiyunTranslator(CommonTranslator):
 
         result = await self._do_request(data)
         if "target" not in result:
-            raise InvalidServerResponse(f'Caiyun returned invalid response: {result}\nAre the API keys set correctly?')
+            raise InvalidServerResponse('Invalid Caiyun response')
         return result["target"]
 
     def _truncate(self, q):
@@ -51,8 +55,8 @@ class CaiyunTranslator(CommonTranslator):
     async def _do_request(self, data):
         headers = {
             "content-type": "application/json",
-            "x-authorization": "token " + CAIYUN_TOKEN,
+            "x-authorization": "token " + self.token,
         }
         async with aiohttp.ClientSession() as session:
-            async with session.post(self._API_URL, json=data, headers=headers) as resp:
+            async with session.post(self._API_URL, json=data, headers=headers, proxy=self.proxy, allow_redirects=False) as resp:
                 return await resp.json()

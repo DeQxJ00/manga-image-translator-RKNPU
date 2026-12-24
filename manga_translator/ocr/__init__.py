@@ -4,7 +4,7 @@ from .common import CommonOCR, OfflineOCR
 from .model_32px import Model32pxOCR
 from .model_48px import Model48pxOCR
 from .model_48px_ctc import Model48pxCTCOCR
-from .model_manga_ocr import ModelMangaOCR
+from ..rknpu import worker_only
 from ..config import Ocr, OcrConfig
 from ..utils import Quadrilateral
 
@@ -12,8 +12,10 @@ OCRS = {
     Ocr.ocr32px: Model32pxOCR,
     Ocr.ocr48px: Model48pxOCR,
     Ocr.ocr48px_ctc: Model48pxCTCOCR,
-    Ocr.mocr: ModelMangaOCR,
 }
+if not worker_only():
+    from .model_manga_ocr import ModelMangaOCR
+    OCRS[Ocr.mocr] = ModelMangaOCR
 ocr_cache = {}
 
 def get_ocr(key: Ocr, *args, **kwargs) -> CommonOCR:

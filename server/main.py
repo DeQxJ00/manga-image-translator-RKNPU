@@ -229,6 +229,19 @@ async def index() -> HTMLResponse:
     script_directory = Path(__file__).parent
     html_file = script_directory / "index.html"
     html_content = html_file.read_text(encoding="utf-8")
+    if os.getenv("MANGA_RKNPU_SERVER") == "1":
+        html_content = html_content.replace("<head>", '<head><meta name="backend" content="rknpu">', 1)
+        from manga_translator.rknpu import settings
+        state = settings.read()
+        features = [name for name in settings.ENV if settings.configured(state, name)]
+        if "chatgpt" in features:
+            features.append("openai")
+        features.extend(settings.available_models())
+        from manga_translator.rknpu.upscale import available
+        features.extend(available())
+        html_content = html_content.replace("<head>", f'<head><meta name="features" content="{",".join(features)}">', 1)
+        if Config().translator.translator.value == "custom_openai":
+            html_content = html_content.replace("<head>", '<head><meta name="translator" content="custom_openai">', 1)
     return HTMLResponse(content=html_content)
 
 @app.get("/manual", response_class=HTMLResponse, tags=["ui"])

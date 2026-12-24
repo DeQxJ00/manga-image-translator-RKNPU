@@ -77,6 +77,7 @@ class Translation(BaseModel):
         return coords_bytes +is_bulleted_list_byte+ angle_bytes+prob_bytes+fg + bg + text_bytes + background_bytes
 
 class TranslationResponse(BaseModel):
+    report: dict | None = None
     translations: List[Translation]
     debug_folder: str = None  # 添加debug_folder字段
 
@@ -112,4 +113,4 @@ def to_translation(ctx: Context) -> TranslationResponse:
     # 获取debug_folder信息
     debug_folder = getattr(ctx, 'debug_folder', None)
 
-    return TranslationResponse(translations=results, debug_folder=debug_folder)
+    return TranslationResponse(translations=results, debug_folder=debug_folder, report=ctx.get("report"))

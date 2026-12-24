@@ -128,6 +128,7 @@ async def dispatch(
     render_mask: np.ndarray = None,
     line_spacing: float = None,
     disable_font_border: bool = False,
+    font_size_floor: int = None,
 ) -> np.ndarray:
     if font_size_minimum == -1:
         font_size_minimum = round(sum(img.shape[:2]) / 200)
@@ -137,7 +138,7 @@ async def dispatch(
     for region in regions:
         base = region.font_size if region.font_size > 0 else max(1, font_size_minimum)
         size = font_size_fixed if font_size_fixed is not None else base + font_size_offset
-        size = max(1, font_size_minimum, round(size))
+        size = max(1, font_size_minimum, font_size_floor or 0, round(size))
         points = _available_rects(img, region, regions, size)
         if points is not None:
             placements.append((region, points, size))
@@ -145,12 +146,12 @@ async def dispatch(
         default_font = DEFAULT_FONTS.get(region.target_lang)
         path = os.path.join(BASE_PATH, 'fonts', default_font) if default_font else ''
         text_render.set_font(font_path or (path if os.path.isfile(path) else ''))
-        render(img, region, points, hyphenate, line_spacing, disable_font_border, size, render_mask)
+        render(img, region, points, hyphenate, line_spacing, disable_font_border, size, render_mask, font_size_floor)
     return img
 
 
 def render(img, region: TextBlock, dst_points, hyphenate, line_spacing, disable_font_border,
-           font_size=None, render_mask=None):
+           font_size=None, render_mask=None, font_size_floor=None):
     fg, bg = region.get_font_colors()
     if region.adjust_bg_color:
         fg, bg = fg_bg_compare(fg, bg)
@@ -181,6 +182,15 @@ def render(img, region: TextBlock, dst_points, hyphenate, line_spacing, disable_
         return img
     _, points, width, height, size, plan = best
 
+    if font_size_floor:
+        # Perform any remeasurement here so the final resample knows the type size.
+        size = max(size, font_size_floor)
+        if plan[1] > 1.5:
+            size = max(font_size_floor, round(1.25 * size / plan[1]))
+        plan = text_render.fit_layout(2 * size, text, 2 * width, 2 * height, vertical, bg,
+                                      region.target_lang, hyphenate, line_spacing)
+        plan = (plan[0], 1.0)
+
     # Render at twice the output resolution. Only shrink to fit, so a short
     # translation and a single punctuation mark keep their natural proportions.
     box = text_render.fit_text(
@@ -189,6 +199,8 @@ def render(img, region: TextBlock, dst_points, hyphenate, line_spacing, disable_
     )
     h, w = box.shape[:2]
     scale = min(0.5, width / w, height / h)
+    if font_size_floor:
+        scale = max(scale, font_size_floor / (2 * size))
     w, h = max(1, round(w * scale)), max(1, round(h * scale))
 
     # Resample premultiplied color so transparent pixels cannot bleed into the edges.
@@ -211,6 +223,16 @@ def render(img, region: TextBlock, dst_points, hyphenate, line_spacing, disable_
         x, y, rw, rh = cv2.boundingRect(points)
         src = np.float32([[0, 0], [width, 0], [width, height], [0, height]]) - np.float32([dx, dy])
         transform = cv2.getPerspectiveTransform(src, points - np.float32([x, y]))
+        if font_size_floor and (w > width or h > height):
+            # Include ink extending beyond a rotated balloon, clipped to the page.
+            corners = np.float32([[[0, 0], [w, 0], [w, h], [0, h]]])
+            bounds = cv2.perspectiveTransform(corners, transform)[0] + [x, y]
+            x, y = np.maximum(0, np.floor(bounds.min(axis=0))).astype(int)
+            right, bottom = np.minimum(img.shape[1::-1], np.ceil(bounds.max(axis=0))).astype(int)
+            rw, rh = int(right-x), int(bottom-y)
+            if rw <= 0 or rh <= 0:
+                return img
+            transform = cv2.getPerspectiveTransform(src, points - np.float32([x, y]))
         layer = cv2.warpPerspective(layer, transform, (rw, rh))
         h, w = rh, rw
 

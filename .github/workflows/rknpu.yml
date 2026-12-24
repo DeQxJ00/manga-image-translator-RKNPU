@@ -1,0 +1,36 @@
+name: RKNPU worker
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/rknpu.yml'
+      - 'manga_translator/**'
+      - 'docker/rknpu/**'
+      - 'rknpu.sh'
+  pull_request:
+    paths:
+      - '.github/workflows/rknpu.yml'
+      - 'manga_translator/**'
+      - 'docker/rknpu/**'
+      - 'rknpu.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell scripts
+        run: |
+          bash -n rknpu.sh
+          bash -n docker/rknpu/run.sh
+          bash -n docker/rknpu/serve.sh
+      - name: Build Linux ARM64 worker
+        run: bash rknpu.sh build
+      - name: Test without a board or weights
+        run: |
+          bash rknpu.sh test
+          docker run --rm --network none manga-rknpu:rock5b --help

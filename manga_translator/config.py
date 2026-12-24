@@ -1,4 +1,5 @@
 import argparse
+import os
 import re
 from enum import Enum
 
@@ -124,6 +125,7 @@ class Translator(str, Enum):
     gemini_2stage = "gemini_2stage"
     atlascloud = "atlascloud"
     api_route = "api_route"
+    together = "together"
     custom_openai = "custom_openai"
     offline = "offline"
     nllb = "nllb"
@@ -151,11 +153,15 @@ class Translator(str, Enum):
 
 
 class Upscaler(str, Enum):
+    manga = "manga"
+    real = "real"
+    video = "video"
     waifu2x = "waifu2x"
     esrgan = "esrgan"
     upscler4xultrasharp = "4xultrasharp"
 
 class RenderConfig(BaseModel):
+    font: Literal["auto", "msyh.ttc", "msgothic.ttc", "NotoSansMonoCJK-VF.ttf.ttc", "Arial-Unicode-Regular.ttf", "anime_ace.ttf", "anime_ace_3.ttf", "comic shanns 2.ttf"] = "auto"
     renderer: Renderer = Renderer.default
     """Render english text translated from manga with some additional typesetting. Ignores some other argument options"""
     alignment: Alignment = Alignment.auto
@@ -164,6 +170,8 @@ class RenderConfig(BaseModel):
     """Disable font border"""
     font_size_offset: int = 0
     """Offset font size by a given amount, positive number increase font size and vice versa"""
+    font_size_floor: Optional[int] = Field(default=None, ge=1, le=128)
+    """Optional minimum fitted type size in render pixels. May overflow small balloons."""
     font_size_minimum: int = -1
     """Minimum starting font size before fitting. Default is image_sides_sum/200."""
     direction: Direction = Direction.auto
@@ -218,8 +226,16 @@ class UpscaleConfig(BaseModel):
     upscale_ratio: Optional[int] = None
     """Image upscale ratio applied before detection. Can improve text detection."""
 
+_board_server = os.getenv("MANGA_RKNPU_SERVER") == "1"
+def default_translator():
+    if not _board_server:
+        return Translator.sugoi
+    from .rknpu.settings import configured, read
+    return Translator.custom_openai if configured(read(), "custom_openai") else Translator.original
+
+
 class TranslatorConfig(BaseModel):
-    translator: Translator = Translator.sugoi
+    translator: Translator = Field(default_factory=default_translator)
     """Language translator to use"""
     target_lang: str = 'ENG' #todo: validate VALID_LANGUAGES #todo: convert to enum
     """Destination language"""
@@ -300,7 +316,8 @@ class DetectorConfig(BaseModel):
             self.unclip_ratio = 1.5
 
 class InpainterConfig(BaseModel):
-    inpainter: Inpainter = Inpainter.lama_large
+    sd_steps: Literal[6, 50] = 6
+    inpainter: Inpainter = Inpainter.default if _board_server else Inpainter.lama_large
     """Inpainting model to use"""
     inpainting_size: int = 2048
     """Size of image used for inpainting (too large will result in OOM)"""
@@ -338,7 +355,7 @@ class Config(BaseModel):
     """render configs"""
     upscale: UpscaleConfig = UpscaleConfig()
     """upscaler configs"""
-    translator: TranslatorConfig = TranslatorConfig()
+    translator: TranslatorConfig = Field(default_factory=TranslatorConfig)
     """tanslator configs"""
     detector: DetectorConfig = DetectorConfig()
     """detector configs"""

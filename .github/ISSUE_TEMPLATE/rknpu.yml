@@ -1,0 +1,24 @@
+name: Rockchip NPU 问题
+description: 报告 RKNN、Docker、推理精度或性能问题
+title: "[RKNPU] "
+body:
+  - type: input
+    id: board
+    attributes:
+      label: 开发板、SoC 与系统
+      placeholder: Rock 5B / RK3588 / Ubuntu arm64
+    validations:
+      required: true
+  - type: textarea
+    id: runtime
+    attributes:
+      label: 驱动与模型
+      description: 请注明内核版本、RKNPU 驱动、librknnrt 版本、使用的模型文件名和核心掩码。
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 命令和运行结果
+      description: 请提供输入图片尺寸、预期结果、实际现象以及 bash rknpu.sh check 的输出。请移除密钥、私人路径和敏感内容。
+      render: text
+    validations:
+      required: true

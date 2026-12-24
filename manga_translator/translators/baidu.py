@@ -42,8 +42,13 @@ class BaiduTranslator(CommonTranslator):
 
     def __init__(self) -> None:
         super().__init__()
-        if not BAIDU_APP_ID or not BAIDU_SECRET_KEY:
-            raise MissingAPIKeyException('Please set the BAIDU_APP_ID and BAIDU_SECRET_KEY environment variables before using the baidu translator.')
+        from ..rknpu.settings import connection
+        cfg = connection("baidu")
+        self.app_id = cfg["id"] if cfg else BAIDU_APP_ID
+        self.secret = cfg["key"] if cfg else BAIDU_SECRET_KEY
+        self.proxy = cfg["proxy"] if cfg else None
+        if not self.app_id or not self.secret:
+            raise MissingAPIKeyException('Please set the application ID and secret before using the baidu translator.')
 
     async def _translate(self, from_lang, to_lang, queries):
         # Split queries with \n up
@@ -56,7 +61,7 @@ class BaiduTranslator(CommonTranslator):
 
         url = self.get_url(from_lang, to_lang, '\n'.join(n_queries))
         async with aiohttp.ClientSession() as session:
-            async with session.get('https://'+BASE_URL+url) as resp:
+            async with session.get('https://'+BASE_URL+url, proxy=self.proxy, allow_redirects=False) as resp:
                 result = await resp.json()
         result_list = []
         if "trans_result" not in result:
@@ -78,15 +83,14 @@ class BaiduTranslator(CommonTranslator):
         query = re.sub(r'(.)\1{2}', r'\g<0>\n', query)
         return query
 
-    @staticmethod
-    def get_url(from_lang, to_lang, query_text):
+    def get_url(self, from_lang, to_lang, query_text):
         # 随机数据
         salt = random.randint(32768, 65536)
         # MD5生成签名
-        sign = BAIDU_APP_ID + query_text + str(salt) + BAIDU_SECRET_KEY
+        sign = self.app_id + query_text + str(salt) + self.secret
         m1 = hashlib.md5()
         m1.update(sign.encode('utf-8'))
         sign = m1.hexdigest()
         # 拼接URL
-        url = API_URL +'?appid=' + BAIDU_APP_ID + '&q=' + urllib.parse.quote(query_text) + '&from=' + from_lang + '&to=' + to_lang + '&salt=' + str(salt) + '&sign=' + sign
+        url = API_URL +'?appid=' + self.app_id + '&q=' + urllib.parse.quote(query_text) + '&from=' + from_lang + '&to=' + to_lang + '&salt=' + str(salt) + '&sign=' + sign
         return url

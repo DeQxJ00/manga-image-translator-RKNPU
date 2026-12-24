@@ -6,9 +6,8 @@ import cv2
 import einops
 from typing import List, Tuple
 
-from .default_utils.DBNet_resnet34 import TextDetection as TextDetectionDefault
 from .default_utils import imgproc, dbnet_utils, craft_utils
-from .common import OfflineDetector
+from .common import CommonDetector, OfflineDetector
 from ..utils import TextBlock, Quadrilateral, det_rearrange_forward
 
 MODEL = None
@@ -24,7 +23,7 @@ def det_batch_forward_default(batch: np.ndarray, device: str):
         mask = mask.cpu().numpy()
     return db, mask
 
-class DefaultDetector(OfflineDetector):
+class _TorchDefault(OfflineDetector):
     _MODEL_MAPPING = {
         'model': {
             'url': 'https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/detect-20241225.ckpt',
@@ -40,6 +39,7 @@ class DefaultDetector(OfflineDetector):
         super().__init__(*args, **kwargs)
 
     async def _load(self, device: str):
+        from .default_utils.DBNet_resnet34 import TextDetection as TextDetectionDefault
         self.model = TextDetectionDefault()
         sd = torch.load(self._get_file_path('detect-20241225.ckpt'), map_location='cpu')
         self.model.load_state_dict(sd['model'] if 'model' in sd else sd)
@@ -53,18 +53,19 @@ class DefaultDetector(OfflineDetector):
     async def _unload(self):
         del self.model
 
+class _DefaultInference:
     async def _infer(self, image: np.ndarray, detect_size: int, text_threshold: float, box_threshold: float,
                      unclip_ratio: float, verbose: bool = False):
 
         # TODO: Move det_rearrange_forward to common.py and refactor
-        db, mask = det_rearrange_forward(image, det_batch_forward_default, detect_size, 4, device=self.device, verbose=verbose)
+        db, mask = det_rearrange_forward(image, self.forward_batch, detect_size, 4, device=self.device, verbose=verbose)
 
         if db is None:
             # rearrangement is not required, fallback to default forward
             img_resized, target_ratio, _, pad_w, pad_h = imgproc.resize_aspect_ratio(cv2.bilateralFilter(image, 17, 80, 80), detect_size, cv2.INTER_LINEAR, mag_ratio = 1)
             img_resized_h, img_resized_w = img_resized.shape[:2]
             ratio_h = ratio_w = 1 / target_ratio
-            db, mask = det_batch_forward_default([img_resized], self.device)
+            db, mask = self.forward_batch([img_resized], self.device)
         else:
             img_resized_h, img_resized_w = image.shape[:2]
             ratio_w = ratio_h = 1
@@ -101,3 +102,19 @@ class DefaultDetector(OfflineDetector):
         #     cv2.imwrite(f'result/bboxes_unfiltered.png', cv2.cvtColor(img_bbox_raw, cv2.COLOR_RGB2BGR))
 
         return textlines, raw_mask, None
+
+
+class DefaultDetector(_DefaultInference, _TorchDefault):
+    forward_batch = staticmethod(det_batch_forward_default)
+
+
+class RockchipDefaultDetector(_DefaultInference, CommonDetector):
+    device = 'cpu'
+
+    async def _detect(self, *args, **kwargs):
+        return await self._infer(*args, **kwargs)
+
+    @staticmethod
+    def forward_batch(batch, device):
+        from ..rknpu.vision import detect_batch
+        return detect_batch(batch)

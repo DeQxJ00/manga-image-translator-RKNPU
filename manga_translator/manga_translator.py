@@ -28,6 +28,7 @@ from .utils import (
 )
 
 from .detection import dispatch as dispatch_detection, prepare as prepare_detection, unload as unload_detection
+from .rknpu import worker_only as rockchip_worker
 from .upscaling import dispatch as dispatch_upscaling, prepare as prepare_upscaling, unload as unload_upscaling
 from .ocr import dispatch as dispatch_ocr, prepare as prepare_ocr, unload as unload_ocr
 from .textline_merge import dispatch as dispatch_textline_merge
@@ -286,12 +287,12 @@ class MangaTranslator:
             
         self.ignore_errors = params.get('ignore_errors', False)
         # check xpu for intel arc, mps for apple silicon, or cuda for nvidia
-        device = 'xpu' if torch.xpu.is_available() else ('mps' if torch.backends.mps.is_available() else 'cuda')
+        device = 'xpu' if (hasattr(torch, "xpu") and torch.xpu.is_available()) else ('mps' if torch.backends.mps.is_available() else 'cuda')
         self.device = device if params.get('use_gpu', False) else 'cpu'
         self._gpu_limited_memory = params.get('use_gpu_limited', False)
         if self._gpu_limited_memory and not self.using_gpu:
             self.device = device
-        if self.using_gpu and ( not torch.cuda.is_available() and not torch.backends.mps.is_available() and not torch.xpu.is_available()):
+        if self.using_gpu and ( not torch.cuda.is_available() and not torch.backends.mps.is_available() and not (hasattr(torch, "xpu") and torch.xpu.is_available())):
             raise Exception(
                 'CUDA or Metal compatible device could not be found in torch whilst --use-gpu args was set.\n'
                 'Is the correct pytorch version installed? (See https://pytorch.org/)')
@@ -367,12 +368,6 @@ class MangaTranslator:
         :return: Translation context.
         """
         await self._report_progress('running_pre_translation_hooks')
-        for hook in self._progress_hooks:
-            try:
-                hook('running_pre_translation_hooks', False)
-            except Exception as e:
-                logger.error(f"Error in progress hook: {e}")
-
         ctx = Context()
         ctx.input = image
         ctx.result = None
@@ -400,7 +395,7 @@ class MangaTranslator:
                 logger.debug(f"Exception details: {traceback.format_exc()}")
 
         # preload and download models (not strictly necessary, remove to lazy load)
-        if ( self.models_ttl == 0 ):
+        if self.models_ttl == 0 and config.detector.detector != Detector.none:
             logger.info('Loading models')
             if config.upscale.upscale_ratio:
                 await prepare_upscaling(config.upscale.upscaler)
@@ -454,6 +449,9 @@ class MangaTranslator:
             await self._report_progress('upscaling')
             try:
                 ctx.upscaled = await self._run_upscaling(config, ctx)
+                if getattr(config, "_lab", None):
+                    from .rknpu.admin import snapshot
+                    snapshot("upscaling", ctx)
             except Exception as e:  
                 logger.error(f"Error during upscaling:\n{traceback.format_exc()}")  
                 if not self.ignore_errors:  
@@ -468,6 +466,9 @@ class MangaTranslator:
         await self._report_progress('detection')
         try:
             ctx.textlines, ctx.mask_raw, ctx.mask = await self._run_detection(config, ctx)
+            if getattr(config, "_lab", None):
+                from .rknpu.admin import snapshot
+                snapshot("detection", ctx)
         except Exception as e:  
             logger.error(f"Error during detection:\n{traceback.format_exc()}")  
             if not self.ignore_errors:  
@@ -480,6 +481,7 @@ class MangaTranslator:
             cv2.imwrite(self._result_path('mask_raw.png'), ctx.mask_raw)
 
         if not ctx.textlines:
+            ctx.text_regions = []
             await self._report_progress('skip-no-regions', True)
             # If no text was found result is intermediate image product
             ctx.result = ctx.upscaled
@@ -495,6 +497,9 @@ class MangaTranslator:
         await self._report_progress('ocr')
         try:
             ctx.textlines = await self._run_ocr(config, ctx)
+            if getattr(config, "_lab", None):
+                from .rknpu.admin import snapshot
+                snapshot("ocr", ctx)
         except Exception as e:  
             logger.error(f"Error during ocr:\n{traceback.format_exc()}")  
             if not self.ignore_errors:  
@@ -511,6 +516,9 @@ class MangaTranslator:
         await self._report_progress('textline_merge')
         try:
             ctx.text_regions = await self._run_textline_merge(config, ctx)
+            if getattr(config, "_lab", None):
+                from .rknpu.admin import snapshot
+                snapshot("textline_merge", ctx)
         except Exception as e:  
             logger.error(f"Error during textline_merge:\n{traceback.format_exc()}")  
             if not self.ignore_errors:  
@@ -543,6 +551,9 @@ class MangaTranslator:
         await self._report_progress('translating')
         try:
             ctx.text_regions = await self._run_text_translation(config, ctx)
+            if getattr(config, "_lab", None):
+                from .rknpu.admin import snapshot
+                snapshot("translating", ctx)
         except Exception as e:  
             logger.error(f"Error during translating:\n{traceback.format_exc()}")  
             if not self.ignore_errors:  
@@ -566,6 +577,9 @@ class MangaTranslator:
             await self._report_progress('mask-generation')
             try:
                 ctx.mask = await self._run_mask_refinement(config, ctx)
+                if getattr(config, "_lab", None):
+                    from .rknpu.admin import snapshot
+                    snapshot("mask-generation", ctx)
             except Exception as e:  
                 logger.error(f"Error during mask-generation:\n{traceback.format_exc()}")  
                 if not self.ignore_errors:  
@@ -582,6 +596,9 @@ class MangaTranslator:
         await self._report_progress('inpainting')
         try:
             ctx.img_inpainted = await self._run_inpainting(config, ctx)
+            if getattr(config, "_lab", None):
+                from .rknpu.admin import snapshot
+                snapshot("inpainting", ctx)
         except Exception as e:  
             logger.error(f"Error during inpainting:\n{traceback.format_exc()}")  
             if not self.ignore_errors:  
@@ -610,6 +627,9 @@ class MangaTranslator:
 
         try:
             ctx.img_rendered = await self._run_text_rendering(config, ctx)
+            if getattr(config, "_lab", None):
+                from .rknpu.admin import snapshot
+                snapshot("rendering", ctx)
         except Exception as e:
             logger.error(f"Error during rendering:\n{traceback.format_exc()}")
             if not self.ignore_errors:
@@ -709,7 +729,7 @@ class MangaTranslator:
                 await unload_translation(model)
         if torch.cuda.is_available():
             torch.cuda.empty_cache()  # empty CUDA cache
-        elif torch.xpu.is_available():
+        elif (hasattr(torch, "xpu") and torch.xpu.is_available()):
             torch.xpu.empty_cache()
 
     # Background models cleanup job.
@@ -1019,7 +1039,7 @@ class MangaTranslator:
 
         # 如果是 ChatGPT 或 ChatGPT2Stage 翻译器，则专门处理上下文注入
         # Special handling for ChatGPT and ChatGPT2Stage translators: inject context
-        if config.translator.translator in [Translator.chatgpt, Translator.chatgpt_2stage]:
+        if not rockchip_worker() and config.translator.translator in [Translator.chatgpt, Translator.chatgpt_2stage]:
             if config.translator.translator == Translator.chatgpt:
                 from .translators.chatgpt import OpenAITranslator
                 translator = OpenAITranslator()
@@ -1370,20 +1390,24 @@ class MangaTranslator:
     async def _run_text_rendering(self, config: Config, ctx: Context):
         current_time = time.time()
         self._model_usage_timestamps[("rendering", config.render.renderer)] = current_time
+        font_path = self.font_path
+        if config.render.font != "auto":
+            font_path = os.path.join(BASE_PATH, "fonts", config.render.font)
         if config.render.renderer == Renderer.none:
             output = ctx.img_inpainted
         # manga2eng currently only supports horizontal left to right rendering
         elif (config.render.renderer == Renderer.manga2Eng or config.render.renderer == Renderer.manga2EngPillow) and ctx.text_regions and LANGUAGE_ORIENTATION_PRESETS.get(ctx.text_regions[0].target_lang) == 'h':
             if config.render.renderer == Renderer.manga2EngPillow:
-                output = await dispatch_eng_render_pillow(ctx.img_inpainted, ctx.img_rgb, ctx.text_regions, self.font_path, config.render.line_spacing)
+                output = await dispatch_eng_render_pillow(ctx.img_inpainted, ctx.img_rgb, ctx.text_regions, font_path, config.render.line_spacing)
             else:
-                output = await dispatch_eng_render(ctx.img_inpainted, ctx.img_rgb, ctx.text_regions, self.font_path,
+                output = await dispatch_eng_render(ctx.img_inpainted, ctx.img_rgb, ctx.text_regions, font_path,
                                                    config.render.line_spacing, config.render.disable_font_border)
         else:
-            output = await dispatch_rendering(ctx.img_inpainted, ctx.text_regions, self.font_path, config.render.font_size,
+            output = await dispatch_rendering(ctx.img_inpainted, ctx.text_regions, font_path, config.render.font_size,
                                               config.render.font_size_offset,
                                               config.render.font_size_minimum, not config.render.no_hyphenation,
-                                              ctx.render_mask, config.render.line_spacing, config.render.disable_font_border)
+                                              ctx.render_mask, config.render.line_spacing, config.render.disable_font_border,
+                                              font_size_floor=config.render.font_size_floor)
         return output
 
     def _result_path(self, path: str) -> str:
@@ -1508,7 +1532,7 @@ class MangaTranslator:
                         gc.collect()
                         if torch.cuda.is_available():
                             torch.cuda.empty_cache()
-                        elif torch.xpu.is_available():
+                        elif (hasattr(torch, "xpu") and torch.xpu.is_available()):
                             torch.xpu.empty_cache()
                 except ImportError:
                     pass  # psutil 不可用时忽略
@@ -1547,7 +1571,7 @@ class MangaTranslator:
                     gc.collect()
                     if torch.cuda.is_available():
                         torch.cuda.empty_cache()
-                    elif torch.xpu.is_available():
+                    elif (hasattr(torch, "xpu") and torch.xpu.is_available()):
                         torch.xpu.empty_cache()
                     
                     # 重新设置图片上下文
@@ -1622,7 +1646,7 @@ class MangaTranslator:
                     gc.collect()
                     if torch.cuda.is_available():
                         torch.cuda.empty_cache()
-                    elif torch.xpu.is_available():
+                    elif (hasattr(torch, "xpu") and torch.xpu.is_available()):
                         torch.xpu.empty_cache()
                         
                 except Exception as individual_error:
@@ -1693,7 +1717,7 @@ class MangaTranslator:
                 logger.debug(f"Exception details: {traceback.format_exc()}")
 
         # preload and download models (not strictly necessary, remove to lazy load)
-        if ( self.models_ttl == 0 ):
+        if self.models_ttl == 0 and config.detector.detector != Detector.none:
             logger.info('Loading models')
             if config.upscale.upscale_ratio:
                 await prepare_upscaling(config.upscale.upscaler)
@@ -1752,6 +1776,7 @@ class MangaTranslator:
             cv2.imwrite(self._result_path('mask_raw.png'), ctx.mask_raw)
 
         if not ctx.textlines:
+            ctx.text_regions = []
             await self._report_progress('skip-no-regions', True)
             ctx.result = ctx.upscaled
             return await self._revert_upscale(config, ctx)
@@ -2020,7 +2045,7 @@ class MangaTranslator:
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-            elif torch.xpu.is_available():
+            elif (hasattr(torch, "xpu") and torch.xpu.is_available()):
                 torch.xpu.empty_cache()
                 
         return results
@@ -2244,7 +2269,7 @@ class MangaTranslator:
 
 
         # 如果是ChatGPT翻译器（包括chatgpt和chatgpt_2stage），需要处理上下文
-        if config.translator.translator in [Translator.chatgpt, Translator.chatgpt_2stage]:
+        if not rockchip_worker() and config.translator.translator in [Translator.chatgpt, Translator.chatgpt_2stage]:
             if config.translator.translator == Translator.chatgpt:
                 from .translators.chatgpt import OpenAITranslator
                 translator = OpenAITranslator()

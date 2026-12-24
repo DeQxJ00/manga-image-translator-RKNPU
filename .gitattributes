@@ -1,0 +1,3 @@
+/rknpu.sh text eol=lf
+/docker/rknpu/*.sh text eol=lf
+/docker/rknpu/Dockerfile text eol=lf

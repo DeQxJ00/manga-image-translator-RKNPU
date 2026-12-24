@@ -3,76 +3,101 @@ from typing import Optional, List
 import py3langid as langid
 
 from .common import *
-from .baidu import BaiduTranslator
-from .deepseek import DeepseekTranslator
-# from .google import GoogleTranslator
-from .youdao import YoudaoTranslator
-from .deepl import DeeplTranslator
-from .papago import PapagoTranslator
-from .caiyun import CaiyunTranslator
-from .chatgpt import OpenAITranslator
-from .chatgpt_2stage import ChatGPT2StageTranslator
-from .nllb import NLLBTranslator, NLLBBigTranslator
-from .sugoi import JparacrawlTranslator, JparacrawlBigTranslator, SugoiTranslator
-from .m2m100 import M2M100Translator, M2M100BigTranslator
-from .m2m100_hf import M2M100HFTranslator, M2M100HFBigTranslator
-from .mbart50 import MBart50Translator
-from .selective import SelectiveOfflineTranslator, prepare as prepare_selective_translator
-from .none import NoneTranslator
-from .original import OriginalTranslator
-from .sakura import SakuraTranslator
-from .qwen2 import Qwen2Translator, Qwen2BigTranslator
-from .groq import GroqTranslator
-from .gemini import GeminiTranslator
-from .gemini_2stage import Gemini2StageTranslator
-from .custom_openai import CustomOpenAiTranslator
-from .atlascloud import AtlasCloudTranslator
-from .api_route import ApiRouteTranslator
-from ..config import Translator, TranslatorConfig, TranslatorChain
-from ..utils import Context
+from ..rknpu import worker_only
+if worker_only():
+    from .none import NoneTranslator
+    from .original import OriginalTranslator
+    from .youdao import YoudaoTranslator
+    from .baidu import BaiduTranslator
+    from ..config import Translator, TranslatorConfig, TranslatorChain
+    from ..utils import Context
+    from .custom_openai import CustomOpenAiTranslator
+    from functools import partial
+    from ..rknpu.settings import CHAT
+    from .deepl import DeeplTranslator
+    from .caiyun import CaiyunTranslator
+    GPT_TRANSLATORS = {Translator(name): partial(CustomOpenAiTranslator, provider=name) for name in CHAT}
+    OFFLINE_TRANSLATORS = {}
+    TRANSLATORS = {
+        **GPT_TRANSLATORS,
+        Translator.original: OriginalTranslator,
+        Translator.deepl: DeeplTranslator,
+        Translator.caiyun: CaiyunTranslator,
+        Translator.none: NoneTranslator,
+        Translator.youdao: YoudaoTranslator,
+        Translator.baidu: BaiduTranslator,
+    }
+else:
+    from .baidu import BaiduTranslator
+    from .deepseek import DeepseekTranslator
+    # from .google import GoogleTranslator
+    from .youdao import YoudaoTranslator
+    from .deepl import DeeplTranslator
+    from .papago import PapagoTranslator
+    from .caiyun import CaiyunTranslator
+    from .chatgpt import OpenAITranslator
+    from .chatgpt_2stage import ChatGPT2StageTranslator
+    from .nllb import NLLBTranslator, NLLBBigTranslator
+    from .sugoi import JparacrawlTranslator, JparacrawlBigTranslator, SugoiTranslator
+    from .m2m100 import M2M100Translator, M2M100BigTranslator
+    from .m2m100_hf import M2M100HFTranslator, M2M100HFBigTranslator
+    from .mbart50 import MBart50Translator
+    from .selective import SelectiveOfflineTranslator, prepare as prepare_selective_translator
+    from .none import NoneTranslator
+    from .original import OriginalTranslator
+    from .sakura import SakuraTranslator
+    from .qwen2 import Qwen2Translator, Qwen2BigTranslator
+    from .groq import GroqTranslator
+    from .gemini import GeminiTranslator
+    from .gemini_2stage import Gemini2StageTranslator
+    from .custom_openai import CustomOpenAiTranslator
+    from .atlascloud import AtlasCloudTranslator
+    from .api_route import ApiRouteTranslator
+    from ..config import Translator, TranslatorConfig, TranslatorChain
+    from ..utils import Context
 
-OFFLINE_TRANSLATORS = {
-    Translator.offline: SelectiveOfflineTranslator,
-    Translator.nllb: NLLBTranslator,
-    Translator.nllb_big: NLLBBigTranslator,
-    Translator.sugoi: SugoiTranslator,
-    Translator.jparacrawl: JparacrawlTranslator,
-    Translator.jparacrawl_big: JparacrawlBigTranslator,
-    Translator.m2m100: M2M100Translator,
-    Translator.m2m100_big: M2M100BigTranslator,
-    Translator.m2m100_hf: M2M100HFTranslator,
-    Translator.m2m100_hf_big: M2M100HFBigTranslator,
-    Translator.mbart50: MBart50Translator,
-    Translator.qwen2: Qwen2Translator,
-    Translator.qwen2_big: Qwen2BigTranslator,
-}
+    OFFLINE_TRANSLATORS = {
+        Translator.offline: SelectiveOfflineTranslator,
+        Translator.nllb: NLLBTranslator,
+        Translator.nllb_big: NLLBBigTranslator,
+        Translator.sugoi: SugoiTranslator,
+        Translator.jparacrawl: JparacrawlTranslator,
+        Translator.jparacrawl_big: JparacrawlBigTranslator,
+        Translator.m2m100: M2M100Translator,
+        Translator.m2m100_big: M2M100BigTranslator,
+        Translator.m2m100_hf: M2M100HFTranslator,
+        Translator.m2m100_hf_big: M2M100HFBigTranslator,
+        Translator.mbart50: MBart50Translator,
+        Translator.qwen2: Qwen2Translator,
+        Translator.qwen2_big: Qwen2BigTranslator,
+    }
 
-GPT_TRANSLATORS = {
-    Translator.chatgpt: OpenAITranslator,
-    Translator.chatgpt_2stage: ChatGPT2StageTranslator,
-    Translator.deepseek: DeepseekTranslator,
-    Translator.groq:GroqTranslator,
-    Translator.custom_openai: CustomOpenAiTranslator,
-    Translator.atlascloud: AtlasCloudTranslator,
-    Translator.api_route: ApiRouteTranslator,
-    Translator.gemini: GeminiTranslator,
-    Translator.gemini_2stage: Gemini2StageTranslator,
-}
+    GPT_TRANSLATORS = {
+        Translator.chatgpt: OpenAITranslator,
+        Translator.chatgpt_2stage: ChatGPT2StageTranslator,
+        Translator.deepseek: DeepseekTranslator,
+        Translator.groq:GroqTranslator,
+        Translator.custom_openai: CustomOpenAiTranslator,
+        Translator.atlascloud: AtlasCloudTranslator,
+        Translator.api_route: ApiRouteTranslator,
+        Translator.gemini: GeminiTranslator,
+        Translator.gemini_2stage: Gemini2StageTranslator,
+    }
 
 
-TRANSLATORS = {
-    # 'google': GoogleTranslator,
-    Translator.youdao: YoudaoTranslator,
-    Translator.baidu: BaiduTranslator,
-    Translator.deepl: DeeplTranslator,
-    Translator.papago: PapagoTranslator,
-    Translator.caiyun: CaiyunTranslator,
-    Translator.none: NoneTranslator,
-    Translator.original: OriginalTranslator,
-    Translator.sakura: SakuraTranslator,
-    **GPT_TRANSLATORS,
-    **OFFLINE_TRANSLATORS,
-}
+    TRANSLATORS = {
+        # 'google': GoogleTranslator,
+        Translator.youdao: YoudaoTranslator,
+        Translator.baidu: BaiduTranslator,
+        Translator.deepl: DeeplTranslator,
+        Translator.papago: PapagoTranslator,
+        Translator.caiyun: CaiyunTranslator,
+        Translator.none: NoneTranslator,
+        Translator.original: OriginalTranslator,
+        Translator.sakura: SakuraTranslator,
+        **GPT_TRANSLATORS,
+        **OFFLINE_TRANSLATORS,
+    }
 translator_cache = {}
 
 def get_translator(key: Translator, *args, **kwargs) -> CommonTranslator:
@@ -83,7 +108,8 @@ def get_translator(key: Translator, *args, **kwargs) -> CommonTranslator:
         translator_cache[key] = translator(*args, **kwargs)
     return translator_cache[key]
 
-prepare_selective_translator(get_translator)
+if not worker_only():
+    prepare_selective_translator(get_translator)
 
 async def prepare(chain: TranslatorChain):
     for key, tgt_lang in chain.chain:

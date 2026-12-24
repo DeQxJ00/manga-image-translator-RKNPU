@@ -21,6 +21,46 @@
       [un-cloak] {
         display: none;
       }
+.rk-overlay{position:fixed;inset:0;z-index:100;background:#080f1be6;display:grid;place-items:center;padding:2vh 2vw;color:#e8eff9;font:14px/1.5 system-ui,sans-serif}
+.rk-window{width:min(1480px,96vw);height:96vh;display:flex;flex-direction:column;background:#172234;border:1px solid #36465d;border-radius:15px;overflow:hidden}
+.rk-toolbar,.rk-view nav,.rk-info nav,.rk-view footer{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px;flex-wrap:wrap}
+.rk-toolbar{flex-wrap:nowrap;border-bottom:1px solid #334155}
+.rk-toolbar strong{flex:1;min-width:0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rk-window button,.rk-window a{cursor:pointer;padding:6px 11px;border-radius:7px;font-size:13px;color:#c7d5eb}
+.rk-window button:hover,.rk-window a:hover{background:#31425c}
+.rk-toolbar button{font-size:23px;line-height:1;padding:4px 13px}
+.rk-window button[aria-pressed=true]{background:#235eae;color:white}
+.rk-window button:disabled{opacity:.4;cursor:default}
+.rk-view footer a{color:#93c5fd}
+.rk-layout{display:grid;grid-template-columns:minmax(0,1fr) 365px;flex:1;min-height:0}
+.rk-view{background:#0b1320;display:flex;flex-direction:column;min-height:0}
+.rk-canvas{flex:1;min-height:0;display:flex;overflow:auto;container-type:size}
+.rk-picture,.rk-pair{position:relative;margin:auto;flex:none}
+.rk-picture>img{display:block;width:auto;height:auto;max-width:100cqw;max-height:100cqh}
+.rk-compare,.rk-compare img,.rk-compare input{position:absolute;inset:0;width:100%;height:100%}
+.rk-compare input{opacity:0;cursor:ew-resize;margin:0;touch-action:pan-y}
+.rk-compare:focus-within{outline:2px solid #60a5fa;outline-offset:-2px}
+.rk-line{position:absolute;top:0;height:100%;width:2px;background:#2683ff;pointer-events:none}
+.rk-line b{position:absolute;top:50%;transform:translate(-50%,-50%);background:#2167c5;color:white;border-radius:50%;padding:6px 9px}
+.rk-before,.rk-after{position:absolute;top:10px;background:#14233ade;border-radius:5px;color:white;padding:3px 8px}
+.rk-before{left:10px}.rk-after{right:10px}
+.rk-pair{display:flex;gap:8px;text-align:center}
+.rk-pair img{max-width:calc(50cqw - 5px);max-height:calc(100cqh - 28px);display:block}
+.magnified .rk-picture,.magnified .rk-pair{zoom:2}
+.rk-info{padding:18px;overflow:auto;border-left:1px solid #334155}
+.rk-info nav{padding:12px 0;justify-content:space-between}
+.rk-summary strong{font-size:28px;color:#f8fafc}
+.rk-info p{font-size:12px;color:#a7b8d0;margin:5px 0 10px;overflow-wrap:anywhere}
+.rk-stage>div,.rk-model>div,.rk-param{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.rk-stage>div span,.rk-model span{color:#89c5ff;font-size:12px}
+.rk-stage-model{display:block;color:#b8cbe4;font-size:12px;line-height:1.4;margin-top:2px;overflow-wrap:anywhere}
+.rk-stage{margin:0 0 15px;font-variant-numeric:tabular-nums}
+.rk-rail{margin-top:6px;height:4px;background:#33435d;border-radius:3px}
+.rk-rail i{height:100%;background:#62abff;border-radius:3px}
+.rk-model,.rk-param{padding:9px 0;border-bottom:1px solid #303f56;overflow-wrap:anywhere}
+.rk-param span{color:#b1c2da}.rk-info details{margin-top:16px;cursor:pointer}
+.rk-info pre{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:800px){.rk-layout{display:block;overflow:auto}.rk-view{height:65vh}.rk-info{overflow:visible;padding:12px}.rk-window button,.rk-window a{padding:5px 7px}.rk-toolbar button{padding:3px 10px}}
     </style>
   </head>
   <body :class="darkMode ? 'bg-gray-900' : 'bg-gray-100'" class="transition-colors duration-200">
@@ -38,6 +78,11 @@
           <h1 :class="darkMode ? 'text-gray-100' : 'text-gray-800'" class="text-2xl font-bold flex-1 text-center">
             Image/Manga Translator
           </h1>
+          <nav v-if="board" class="flex flex-wrap gap-3 text-sm text-blue-600">
+            <a href="/settings/translation" target="_blank" rel="noopener">翻译设置</a>
+            <a href="/settings/guide" target="_blank" rel="noopener">模型对比</a>
+            <a href="/settings/models" target="_blank" rel="noopener">模型选择与设置</a>
+          </nav>
           <button
             @click="toggleDarkMode"
             :class="darkMode ? 'text-gray-300 hover:text-gray-100' : 'text-gray-600 hover:text-gray-800'"
@@ -91,9 +136,11 @@
                 v-model="textDetector"
                 @change="onSettingChange"
               >
-                <option value="default">Default</option>
-                <option value="ctd">CTD</option>
-                <option value="paddle">Paddle</option>
+                <option value="default">Default (DBNet / ResNet-34)</option>
+                <option :disabled="missingDetector('ctd')" value="ctd">CTD{{ missingDetector('ctd') ? " · 缺模型" : "" }}</option>
+                <option :disabled="missingDetector('paddle')" value="paddle">PaddleOCR{{ missingDetector('paddle') ? " · 缺模型" : "" }}</option>
+                <option :disabled="missingDetector('craft')" value="craft">CRAFT{{ missingDetector('craft') ? " · 缺模型" : "" }}</option>
+                <option value="none">None（关闭检测）</option>
               </select>
               <i
                 :class="darkMode ? 'text-gray-500' : 'text-gray-500'"
@@ -103,6 +150,29 @@
             </div>
           </div>
 
+          <label v-if="board" class="flex items-center gap-1">
+            OCR
+            <select v-model="ocrEngine" @change="onSettingChange" class="bg-transparent border-b pl-2 py-1">
+              <option value="48px">48px</option>
+              <option value="32px">32px</option>
+              <option value="48px_ctc">48px CTC</option>
+            </select>
+          </label>
+
+          <label v-if="board" class="flex items-center gap-1" title="检测前超分辨率放大，放大后最多 1600 万像素">
+            放大
+            <select v-model="srModel" @change="onSettingChange" class="bg-transparent border-b py-1">
+              <option value="off">关闭</option>
+              <option value="waifu2x" :disabled="!features.includes('waifu2x')">waifu2x CUnet ×2</option>
+              <option value="manga" :disabled="!features.includes('manga')">MangaJaNai ×2</option>
+              <option value="real" :disabled="!features.includes('real')">Real-ESRGAN x2plus ×2</option>
+              <option value="video" :disabled="!features.includes('video')">AnimeVideo-v3 ×4</option>
+              <option value="esrgan" :disabled="!features.includes('esrgan')">4xESRGAN ×4</option>
+            </select>
+          </label>
+          <label v-if="board && srModel !== 'off'" class="flex items-center gap-1">
+            <input type="checkbox" v-model="srRestore" @change="onSettingChange">翻译后恢复原尺寸
+          </label>
           <!-- Render text direction -->
           <div class="flex items-center gap-1" title="Render text orientation">
             <i
@@ -129,6 +199,26 @@
             </div>
           </div>
 
+          <div v-if="board" class="flex flex-wrap items-center gap-2">
+            <label title="自动按目标语言选择，简中使用微软雅黑，英文使用 Anime Ace 3">字体
+              <select v-model="fontName" @change="onSettingChange" class="bg-transparent border-b py-1"><option value="auto">自动（默认）</option><option value="msyh.ttc">微软雅黑</option><option value="msgothic.ttc">MS Gothic</option><option value="NotoSansMonoCJK-VF.ttf.ttc">Noto Sans Mono CJK</option><option value="Arial-Unicode-Regular.ttf">Arial Unicode</option><option value="anime_ace.ttf">Anime Ace</option><option value="anime_ace_3.ttf">Anime Ace 3</option><option value="comic shanns 2.ttf">Comic Shanns 2</option></select>
+            </label>
+            <label>字号
+              <select v-model="fontMode" @change="onSettingChange" class="bg-transparent border-b py-1">
+                <option value="auto">自动（默认）</option><option value="manual">手动</option>
+              </select>
+            </label>
+            <label title="按渲染时的图片像素计算，文字放不下时会缩小">
+              {{fontMode === 'auto' ? '微调' : '字号'}}
+              <input v-if="fontMode === 'manual'" aria-label="手动字号" type="number" min="1" max="256" v-model="fontPx" @change="onSettingChange" class="bg-transparent border-b w-16">
+              <input v-else aria-label="字号微调" type="number" min="-64" max="64" v-model="fontDelta" @change="onSettingChange" class="bg-transparent border-b w-16"> px
+            </label>
+            <label title="留空按原版自动适配。最小字号优先于手动字号，过大可能超出气泡。">最小字号
+              <input type="number" min="1" max="128" placeholder="自动" aria-label="最小字号" v-model="fontFloor" @change="onSettingChange" class="bg-transparent border-b w-16"> px
+            </label>
+            <small v-if="fontFloor" class="text-amber-600">最小字号优先，过大可能超出气泡</small>
+            <button type="button" class="text-sm text-blue-500" @click="resetFont">恢复默认字体和字号</button>
+          </div>
           <!-- Translator -->
           <div class="flex items-center gap-1" title="Translator">
             <i
@@ -143,8 +233,8 @@
                 v-model="translator"
                 @change="onSettingChange"
               >
-                <option v-for="key in validTranslators" :value="key" :key="key">
-                  {{getTranslatorName(key)}}
+                <option v-for="key in validTranslators" :disabled="!!unavailable(key)" :value="key" :key="key">
+                  {{getTranslatorName(key)}}{{unavailable(key)}}
                 </option>
               </select>
               <i
@@ -211,6 +301,7 @@
               <select
                 :class="darkMode ? 'border-gray-600 text-gray-200 focus:border-blue-400' : 'border-gray-300 focus:border-blue-500'"
                 class="appearance-none bg-transparent border-b pl-4 pr-7 py-1 outline-none"
+                :disabled="board && inpainter === 'sd'"
                 v-model="inpaintingSize"
                 @change="onSettingChange"
               >
@@ -287,20 +378,28 @@
             </div>
           </div>
 
+          <label v-if="board && inpainter === 'sd'" class="flex items-center gap-1">
+            SD · 256px
+            <select v-model="sdSteps" @change="onSettingChange" class="bg-transparent border-b py-1">
+              <option value="6">6 步</option>
+              <option value="50">50 步（较慢）</option>
+            </select>
+          </label>
+
           <!-- Inpainter -->
           <div class="flex items-center gap-1" title="Inpainter">
             <i class="iconify text-gray-600" data-icon="carbon:paint-brush"></i>
             <div class="relative">
               <select
                 :class="darkMode ? 'border-gray-600 text-gray-200 focus:border-blue-400' : 'border-gray-300 focus:border-blue-500'"
-                class="appearance-none bg-transparent border-b pl-4 pr-7 py-1 outline-none w-28"
+                class="appearance-none bg-transparent border-b pl-4 pr-7 py-1 outline-none"
                 v-model="inpainter"
                 @change="onSettingChange"
               >
-                <option value="default">Default</option>
-                <option value="lama_large">Lama Large</option>
-                <option value="lama_mpe">Lama MPE</option>
-                <option value="sd">SD</option>
+                <option value="default">Default (AOT)</option>
+                <option :disabled="missingRepair('lama_large')" value="lama_large">LaMa Large{{ missingRepair('lama_large') ? " · 缺模型" : "" }}</option>
+                <option :disabled="missingRepair('lama_mpe')" value="lama_mpe">LaMa MPE{{ missingRepair('lama_mpe') ? " · 缺模型" : "" }}</option>
+                <option :disabled="missingRepair('sd')" value="sd">SD{{ missingRepair('sd') ? " · 缺模型" : "" }}</option>
                 <option value="none">None</option>
                 <option value="original">Original</option>
               </select>
@@ -317,7 +416,7 @@
         <div>
           <!-- 結果表示 -->
           <div v-if="result" class="flex flex-col items-center space-y-4">
-            <img class="max-w-full rounded-md" :src="resultUri" />
+            <img class="max-w-full rounded-md" :src="resultUri || undefined" />
             <button
               class="px-3 py-2 text-center rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
               @click="clear"
@@ -690,6 +789,7 @@
                 <div class="text-xs text-gray-400">
                   {{ new Date(image.finishedAt).toLocaleDateString() }}
                 </div>
+                <button v-if="board" @click.stop="openImageModal(image)" class="text-xs text-blue-500 mt-1">对比与详情</button>
                 <!-- Delete button -->
                 <button @click.stop="deleteImage(image)" 
                         class="mt-1 p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded transition-colors"
@@ -709,8 +809,79 @@
         </div>
       </div>
       
+      <div v-if="board && showImageModal && selectedImage" class="rk-overlay" @click.self="closeImageModal">
+        <section class="rk-window" role="dialog" aria-modal="true" aria-label="图片对比与处理详情">
+          <header class="rk-toolbar">
+            <button @click="previousImage" aria-label="上一张">‹</button>
+            <strong>{{selectedImage.originalName}}</strong>
+            <button @click="nextImage" aria-label="下一张">›</button>
+            <button @click="closeImageModal" aria-label="关闭">×</button>
+          </header>
+          <div class="rk-layout">
+            <div class="rk-view">
+              <nav>
+                <button v-for="option in ['滑动对比','左右并排','原图','结果']" :key="option"
+                  :disabled="!report && option!=='结果'" :aria-pressed="viewMode===option" @click="viewMode=option">{{option}}</button>
+                <button @click="toggleZoom()" :aria-pressed="isImageZoomed">2×</button>
+              </nav>
+              <div class="rk-canvas" :class="{magnified:isImageZoomed}">
+                <div class="rk-pair" v-if="viewMode==='左右并排' && report">
+                  <figure><img :src="reportBase+'original.png'" alt="原图"><figcaption>原图</figcaption></figure>
+                  <figure><img :src="selectedImage.result" alt="处理结果"><figcaption>结果</figcaption></figure>
+                </div>
+                <div class="rk-picture" v-else>
+                  <img :src="viewMode==='原图' && report ? reportBase+'original.png' : selectedImage.result" alt="漫画页面">
+                  <div class="rk-compare" v-if="viewMode==='滑动对比' && report">
+                    <img :src="reportBase+'original.png'" alt="原图" :style="{clipPath:'inset(0 '+(100-split)+'% 0 0)'}">
+                    <span class="rk-before">原图</span><span class="rk-after">结果</span>
+                    <div class="rk-line" :style="{left:split+'%'}"><b>↔</b></div>
+                    <input type="range" min="0" max="100" v-model="split" aria-label="原图显示比例">
+                  </div>
+                </div>
+              </div>
+              <footer><a v-if="report" :href="reportBase+'original.png'" download>下载原图</a>
+                <a :href="selectedImage.result" download>下载结果</a>
+                <a v-if="report" :href="reportBase+'report.json'" download>下载报告</a></footer>
+            </div>
+            <aside class="rk-info">
+              <p v-if="!report">{{reportStatus}}</p>
+              <div v-if="report">
+                <div class="rk-summary"><strong>{{seconds(report.total_s)}}</strong> 总耗时
+                  <p>{{report.size.join(' × ')}} px　{{report.lines}} 行　{{report.regions}} 个区域</p>
+                </div>
+                <nav>
+                  <button v-for="name in ['分步耗时','模型与设备','转换参数']" :key="name" :aria-pressed="reportTab===name" @click="reportTab=name">{{name}}</button>
+                </nav>
+                <div v-if="reportTab==='分步耗时'">
+                  <div class="rk-stage" v-for="step in stepRows()" :key="step.key">
+                    <div><b>{{step.label}}</b><span>{{step.device}}</span><strong>{{seconds(step.duration)}}</strong></div>
+                    <small class="rk-stage-model" v-if="step.models">{{step.models}}</small>
+                    <div class="rk-rail"><i :style="{width:step.percent+'%'}"></i></div>
+                  </div>
+                  <p>总耗时从开始处理到保存图片，不含排队和网络上传。只列实际执行的步骤。</p>
+                </div>
+                <div v-if="reportTab==='模型与设备'">
+                  <div v-for="m in groupedModels()" class="rk-model">
+                    <div><b>{{modelName(m.model)}}</b><span>{{deviceName(m)}}</span></div>
+                    <p>{{m.model}} · {{m.calls}} 次 · {{seconds(m.seconds)}}</p>
+                    <details v-if="m.parts.length>1"><summary>各子模型</summary>
+                      <p v-for="part in m.parts">{{part.model}} · {{part.calls}} 次 · {{seconds(part.seconds)}}</p>
+                    </details>
+                  </div>
+                  <p v-if="report.stages.ocr">OCR 裁剪、动态解码与结果整理使用 CPU。</p>
+                  <p>模型时间是调用累计值，并行时可超过步骤耗时。NPU 模式依据运行时核心掩码和实际使用的上下文。远程翻译设备未知。本地未启用 GPU。</p>
+                </div>
+                <div v-if="reportTab==='转换参数'">
+                  <div class="rk-param" v-for="entry in parameterRows()"><span>{{entry[0]}}</span><b>{{entry[1]}}</b></div>
+                  <details><summary>全部参数</summary><pre>{{JSON.stringify(report.parameters,null,2)}}</pre></details>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </section>
+      </div>
       <!-- Image Modal -->
-      <div v-if="showImageModal" 
+      <div v-if="showImageModal && !board"
            class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50"
            @click="closeImageModal">
         <div class="relative max-w-4xl max-h-full p-4" @click.stop>
@@ -791,9 +962,58 @@
 
 
       PetiteVue.createApp({
+        board: !!document.querySelector('meta[name="backend"][content="rknpu"]'),
+        features: (document.querySelector('meta[name="features"]')?.content || "").split(","),
+        ocrEngine: "48px",
+        fontNames: {"auto":"自动（默认）","msyh.ttc":"微软雅黑","msgothic.ttc":"MS Gothic","NotoSansMonoCJK-VF.ttf.ttc":"Noto Sans Mono CJK","Arial-Unicode-Regular.ttf":"Arial Unicode","anime_ace.ttf":"Anime Ace","anime_ace_3.ttf":"Anime Ace 3","comic shanns 2.ttf":"Comic Shanns 2"},
+        fontName: "auto", fontMode: "auto", fontFloor: "", fontPx: 32, fontDelta: 0,
+        normalizeFont() {
+          this.fontFloor = this.fontFloor === "" || !Number.isFinite(Number(this.fontFloor)) ? "" : Math.max(1, Math.min(128, Math.round(Number(this.fontFloor))));
+          this.fontPx = Math.max(1, Math.min(256, Math.round(Number(this.fontPx) || 32)));
+          this.fontDelta = Math.max(-64, Math.min(64, Math.round(Number(this.fontDelta) || 0)));
+        },
+        resetFont() {
+          this.fontName = "auto"; this.fontMode = "auto"; this.fontPx = 32; this.fontDelta = 0; this.fontFloor = "";
+          this.saveSettings();
+        },
+        srModel: "off",
+        srRestore: false,
+        srRatios: {waifu2x:2,manga:2,real:2,video:4,esrgan:4},
+        sdSteps: "6",
+        missingDetector(key) {
+          return !["default", "none"].includes(key)
+            && (!["ctd", "craft", "paddle"].includes(key) || (this.board && !this.features.includes(key)));
+        },
+        missingRepair(key) {
+          return this.board && !["default", "original", "none"].includes(key) && !this.features.includes(key);
+        },
+        unavailable(key) {
+          if (!this.board || ["original", "none"].includes(key) || this.features.includes(key)) return "";
+          return ["custom_openai","youdao","baidu","openai","deepseek","gemini","groq","deepl","caiyun","sakura","api_route","atlascloud","together"].includes(key) ? " · 未配置" : " · 未接入";
+        },
         onmounted() {
           window.addEventListener("paste", this.onpaste);
+          if (this.board) window.addEventListener("storage", event => {
+            if (event.key !== "manga-translator-settings" || !event.newValue) return;
+            const next = JSON.parse(event.newValue);
+            for (const k of ["textDetector","detectionResolution","ocrEngine","srModel","srRestore","inpainter","inpaintingSize","sdSteps"]) {
+              if (Object.hasOwn(next, k)) this[k] = next[k];
+            }
+          });
+          if (this.board) {
+            this.translator = "original";
+            if (document.querySelector('meta[name="translator"][content="custom_openai"]')) {
+              this.features.push("custom_openai");
+              this.translator = "custom_openai";
+            }
+          }
           this.loadSettings();
+          if (this.board) {
+            if (this.unavailable(this.translator)) this.translator = this.features.includes("custom_openai") ? "custom_openai" : "original";
+            if (this.missingDetector(this.textDetector)) this.textDetector = "default";
+            if (!["32px", "48px", "48px_ctc"].includes(this.ocrEngine)) this.ocrEngine = "48px";
+            if (this.missingRepair(this.inpainter)) this.inpainter = "default";
+          }
           this.loadFinishedImages();
           this.loadDarkMode();
           // Sync gallery with results folder on page load
@@ -899,6 +1119,7 @@
           "groq",
           "gemini",
           "custom_openai",
+          ...(document.querySelector('meta[name="backend"][content="rknpu"]') ? ["atlascloud","api_route","together"] : []),
           "nllb",
           "nllb_big",
           "sugoi",
@@ -913,6 +1134,8 @@
           "original",
         ],
         getTranslatorName(key) {
+          const names = {openai:"OpenAI / ChatGPT",deepseek:"DeepSeek",deepl:"DeepL",caiyun:"彩云小译",atlascloud:"AtlasCloud",api_route:"API Route",together:"Together AI",custom_openai:"Custom OpenAI"};
+          if (names[key]) return names[key];
           if (key === "none") return "No Text";
           return key ? key[0].toUpperCase() + key.slice(1) : "";
         },
@@ -927,6 +1150,7 @@
 
         // Settings change handlers for auto-saving
         onSettingChange() {
+          this.normalizeFont();
           this.saveSettings();
         },
 
@@ -937,14 +1161,24 @@
             if (saved) {
               const settings = JSON.parse(saved);
               if (settings.detectionResolution) this.detectionResolution = settings.detectionResolution;
+              if (Object.hasOwn(this.fontNames, settings.fontName)) this.fontName = settings.fontName;
+              this.fontMode = settings.fontMode === "manual" ? "manual" : "auto";
+              this.fontFloor = settings.fontFloor ?? ""; this.fontPx = settings.fontPx; this.fontDelta = settings.fontDelta;
+              this.normalizeFont();
+              if (this.board && this.srRatios[settings.srModel] && this.features.includes(settings.srModel)) this.srModel = settings.srModel;
+              this.srRestore = settings.srRestore === true;
+              if (settings.ocrEngine) this.ocrEngine = settings.ocrEngine;
               if (settings.textDetector) this.textDetector = settings.textDetector;
               if (settings.renderTextDirection) this.renderTextDirection = settings.renderTextDirection;
-              if (settings.translator) this.translator = settings.translator;
+              const oldDefault = this.board && this.translator === "custom_openai"
+                && settings.translator === "original" && !settings.customOpenAIAvailable;
+              if (settings.translator && !oldDefault) this.translator = settings.translator;
               if (settings.targetLanguage) this.targetLanguage = settings.targetLanguage;
               if (settings.inpaintingSize) this.inpaintingSize = settings.inpaintingSize;
               if (settings.customUnclipRatio) this.customUnclipRatio = settings.customUnclipRatio;
               if (settings.customBoxThreshold) this.customBoxThreshold = settings.customBoxThreshold;
               if (settings.maskDilationOffset) this.maskDilationOffset = settings.maskDilationOffset;
+              if (["6", "50"].includes(settings.sdSteps)) this.sdSteps = settings.sdSteps;
               if (settings.inpainter) this.inpainter = settings.inpainter;
             }
           } catch (error) {
@@ -955,6 +1189,12 @@
         saveSettings() {
           try {
             const settings = {
+              customOpenAIAvailable: this.features.includes("custom_openai"),
+              ocrEngine: this.ocrEngine,
+              fontName: this.fontName, fontMode: this.fontMode, fontPx: this.fontPx, fontDelta: this.fontDelta, fontFloor: this.fontFloor,
+              srModel: this.srModel,
+              srRestore: this.srRestore,
+              sdSteps: this.sdSteps,
               detectionResolution: this.detectionResolution,
               textDetector: this.textDetector,
               renderTextDirection: this.renderTextDirection,
@@ -1283,14 +1523,22 @@
           const formData = new FormData();
           formData.append("image", queuedImage.file);
 
+          this.normalizeFont();
           const config = `{
+          "upscale": ${JSON.stringify(this.board && this.srRatios[this.srModel] ? {upscaler:this.srModel, upscale_ratio:this.srRatios[this.srModel], revert_upscaling:this.srRestore} : {})},
           "detector": {
             "detector": "${this.textDetector}",
             "detection_size": ${this.detectionResolution},
             "box_threshold": ${this.customBoxThreshold},
             "unclip_ratio": ${this.customUnclipRatio}
           },
+          "ocr": {"ocr": "${this.ocrEngine}"},
           "render": {
+            "font": ${JSON.stringify(this.fontName)},
+            "font_size": ${this.fontMode === "manual" ? this.fontPx : null},
+            "font_size_floor": ${Number(this.fontFloor) || null},
+            "font_size_minimum": ${this.fontMode === "manual" ? 1 : -1},
+            "font_size_offset": ${this.fontMode === "auto" ? this.fontDelta : 0},
             "direction": "${this.renderTextDirection}"
           },
           "translator": {
@@ -1299,6 +1547,7 @@
           },
           "inpainter": {
             "inpainter": "${this.inpainter}",
+            "sd_steps": ${this.sdSteps},
             "inpainting_size": ${this.inpaintingSize}
           },
           "mask_dilation_offset": ${this.maskDilationOffset}
@@ -1713,15 +1962,115 @@
       this.syncGalleryWithResults();
     },
 
+    report: null,
+    reportVersion: 0,
+    reportBase: '',
+    reportStatus: '',
+    reportTab: '分步耗时',
+    viewMode: '结果',
+    split: 50,
+    async loadReport(image) {
+      if (!this.board) return;
+      const version = ++this.reportVersion;
+      this.split = 50;
+      this.report = null;
+      this.viewMode = '结果';
+      this.reportStatus = '正在读取处理记录…';
+      const url = new URL(image.result, location.href);
+      if (url.origin !== location.origin || !url.pathname.endsWith('/final.png')) {
+        this.reportStatus = '这张图片没有处理记录。';
+        return;
+      }
+      this.reportBase = new URL('.', url).href;
+      try {
+        const response = await fetch(this.reportBase+'report.json', {cache:'no-store'});
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (version !== this.reportVersion) return;
+        this.report = data;
+        this.viewMode = '滑动对比';
+      } catch {
+        if (version === this.reportVersion) this.reportStatus = '此结果没有可用的原图与处理记录。';
+      }
+    },
+    seconds(value) {
+      return value < .01 ? (value*1000).toFixed(1)+' ms' : value.toFixed(2)+' s';
+    },
+    groupedModels() {
+      const rows = new Map();
+      for (const model of this.report.models) {
+        const group = model.model.replace(/^(ocr(?:32|48)d)\d+$/, '$1*').replace(/^sd\/mmunet\d+$/, 'sd/mmunet*');
+        const key = JSON.stringify([model.stage, group, model.mode, model.cores]);
+        if (!rows.has(key)) rows.set(key,{...model,model:group,calls:0,seconds:0,parts:[]});
+        const row = rows.get(key);
+        row.calls += model.calls;
+        row.seconds += model.seconds;
+        row.parts.push(model);
+      }
+      return Array.from(rows.values());
+    },
+    modelName(key) {
+      if (key==='sd/mmunet*') return 'SD UNet';
+      if (key.endsWith('backbone fallback')) return 'OCR 超宽回退';
+      if (key.startsWith('default_')) return 'DBNet / ResNet-34';
+      if (key.startsWith('sd/mmunet')) return 'SD UNet '+key.slice(-2);
+      if (/^ocr(32|48)d/.test(key)) return 'OCR 解码投影';
+      if (key.endsWith('kv')) return 'OCR 键值投影';
+      if (/^(ocr|ctc)/.test(key)) return 'OCR 特征提取';
+      return ({packed256:'LaMa MPE',balanced256:'LaMa Large',aot:'AOT',paddle:'PaddleOCR',craft:'CRAFT',ctd:'CTD','sd/ready-tag':'SD 标签','sd/clip':'SD CLIP','sd/sdenc':'SD 编码','sd/sddec':'SD 解码'})[key] || key;
+    },
+    deviceName(m) {
+      if (m.device==='remote') return '远程 · 设备未知';
+      if (m.device!=='NPU') return m.device;
+      return 'NPU · '+(m.mode==='single'?'单核心 '+m.cores[0]:m.mode==='fused'?'三核心融合':(m.cores.length===3?'三':'双')+'核心并行');
+    },
+    stageModel(m) {
+      const key=m.model;
+      if (m.stage==='translating') {
+        const t=this.report.parameters?.translator;
+        return t?.model || ({youdao:'有道翻译',baidu:'百度翻译',deepl:'DeepL',caiyun:'彩云小译'})[key] || key;
+      }
+      if (m.stage==='ocr') {
+        const match=key.match(/^(ocr32|ocr48|ctc)/);
+        if (match) return {ocr32:'OCR 32px',ocr48:'OCR 48px',ctc:'OCR 48px CTC'}[match[1]];
+      }
+      if (key.startsWith('sd/mmunet')) return 'UNet';
+      const names={'sd/ready-tag':'WD Tagger','sd/clip':'CLIP','sd/sdenc':'VAE 编码','sd/sddec':'VAE 解码',
+        'upscale/cunet':'waifu2x CUnet ×2','upscale/manga':'MangaJaNai ×2','upscale/real':'Real-ESRGAN x2plus ×2',
+        'upscale/video':'AnimeVideo-v3 ×4','upscale/sr':'4xESRGAN ×4'};
+      return names[key] || this.modelName(key);
+    },
+    stepRows() {
+      const labels={prepare:'准备与加载',detection:'文字检测',ocr:'文字识别',textline_merge:'文本合并',translating:'翻译',postprocess:'译文整理','mask-generation':'蒙版生成',inpainting:'图像修复',rendering:'文字排版',output:'输出与保存',colorizing:'上色',upscaling:'放大',downscaling:'缩小'};
+      return Object.entries(this.report.stages).map(([key,duration])=>{
+        const devices=new Set(['CPU']), names=new Set();
+        const calls=this.report.models.filter(m=>m.stage===key);
+        for(const m of calls){
+          devices.add(m.device==='remote'?'远程':m.device);
+          names.add(this.stageModel(m));
+        }
+        if(calls.some(m=>m.model.endsWith('backbone fallback'))) names.add('超宽回退 CPU');
+        const prefix=calls.some(m=>m.model.startsWith('sd/'))?'Stable Diffusion · ':'';
+        const models=prefix+[...names].join(' · ');
+        return {key,models,label:labels[key]||key,duration,device:[...devices].join(' + '),percent:100*duration/this.report.total_s};
+      });
+    },
+    parameterRows() {
+      const p=this.report.parameters, d=p.detector, t=p.translator, i=p.inpainter;
+      return [['放大',p.upscale?.upscale_ratio ? p.upscale.upscaler+' ×'+p.upscale.upscale_ratio+(p.upscale.revert_upscaling?' · 恢复原尺寸':''):'关闭'],['检测器',d.detector==='default'?'DBNet / ResNet-34':d.detector],['检测长边',d.detection_size+' px'],['文字阈值',d.text_threshold],['框阈值',d.box_threshold],['扩框比例',d.unclip_ratio],['OCR',p.ocr.ocr],['翻译器',t.translator],['翻译模型',t.model],['目标语言',t.target_lang],['修复器',i.inpainter==='default'?'AOT':i.inpainter],['修复尺寸',i.inpainter==='sd'?'256 px':i.inpainting_size+' px'],['SD 步数',i.inpainter==='sd'?i.sd_steps:null],['蒙版扩张',p.mask_dilation_offset],['字体',this.fontNames?.[p.render.font]||p.render.font||'自动'],['字号',p.render.font_size ? p.render.font_size+' px' : '自动 · 微调 '+(p.render.font_size_offset||0)+' px'],['最小字号',p.render.font_size_floor ? p.render.font_size_floor+' px' : '自动'],['排版方向',p.render.direction],['渲染器',p.render.renderer]].filter(x=>x[1]!=null);
+    },
     // Gallery modal functions
     openImageModal(image) {
       console.log('openImageModal called with:', image);
       this.selectedImage = image;
+      this.loadReport(image);
       this.showImageModal = true;
     },
 
     closeImageModal() {
       this.showImageModal = false;
+      this.reportVersion++;
+      this.report = null;
       this.selectedImage = null;
       this.isImageZoomed = false; // Reset zoom when closing
       this.imageTransform = { scale: 1, translateX: 0, translateY: 0 }; // Reset transform
@@ -1779,6 +2128,7 @@
         const currentIndex = this.finishedImages.findIndex(img => img.id === this.selectedImage.id);
         if (currentIndex < this.finishedImages.length - 1) {
           this.selectedImage = this.finishedImages[currentIndex + 1];
+          this.loadReport(this.selectedImage);
           // Reset transform when switching images
           this.isImageZoomed = false;
           this.imageTransform = { scale: 1, translateX: 0, translateY: 0 };
@@ -1791,6 +2141,7 @@
         const currentIndex = this.finishedImages.findIndex(img => img.id === this.selectedImage.id);
         if (currentIndex > 0) {
           this.selectedImage = this.finishedImages[currentIndex - 1];
+          this.loadReport(this.selectedImage);
           // Reset transform when switching images
           this.isImageZoomed = false;
           this.imageTransform = { scale: 1, translateX: 0, translateY: 0 };
@@ -1801,6 +2152,7 @@
     // Keyboard navigation for modal
     handleKeydown(event) {
       if (!this.showImageModal) return;
+      if (event.target.type === 'range' && event.key !== 'Escape') return;
       
       switch (event.key) {
         case 'Escape':

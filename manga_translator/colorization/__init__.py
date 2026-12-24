@@ -1,12 +1,13 @@
 from PIL import Image
 
 from .common import CommonColorizer, OfflineColorizer
-from .manga_colorization_v2 import MangaColorizationV2
 from ..config import Colorizer
+from ..rknpu import worker_only
 
-COLORIZERS = {
-    Colorizer.mc2: MangaColorizationV2,
-}
+COLORIZERS = {}
+if not worker_only():
+    from .manga_colorization_v2 import MangaColorizationV2
+    COLORIZERS[Colorizer.mc2] = MangaColorizationV2
 colorizer_cache = {}
 
 def get_colorizer(key: Colorizer, *args, **kwargs) -> CommonColorizer:

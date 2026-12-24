@@ -44,6 +44,10 @@ class Model32pxOCR(OfflineOCR):
         sd = torch.load(self._get_file_path('ocr.ckpt'), map_location = 'cpu')
         self.model.load_state_dict(sd['model'] if 'model' in sd else sd)
         self.model.eval()
+        from ..rknpu import enabled
+        if enabled() and device == "cpu":
+            from ..rknpu.ocr import accelerate
+            accelerate(self.model, "ocr32")
         self.device = device
         if (device.startswith('cuda') or device == 'mps' or device == 'xpu'):
             self.use_gpu = True

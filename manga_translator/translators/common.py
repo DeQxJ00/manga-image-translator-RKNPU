@@ -187,7 +187,14 @@ class CommonTranslator(InfererModule):
             await self._ratelimit_sleep()
 
             # Translate
+            from ..rknpu.report import active
+            report = active.get()
+            started = time.perf_counter()
             _translations = await self._translate(*self.parse_language_codes(from_lang, to_lang, fatal=True), queries)
+            if report is not None:
+                settings = report.settings["translator"]
+                if settings["translator"] in ("custom_openai", "baidu", "youdao"):
+                    report.record(settings.get("model") or settings["translator"], "remote", time.perf_counter() - started)
 
             # Extend returned translations list to have the same size as queries
             if len(_translations) < len(queries):

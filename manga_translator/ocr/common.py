@@ -54,6 +54,9 @@ class OfflineOCR(CommonOCR, ModelWrapper):
     _MODEL_SUB_DIR = 'ocr'
 
     async def _recognize(self, *args, **kwargs):
+        if hasattr(getattr(self, "model", None), "rknn_batch"):
+            with self.model.rknn_batch():
+                return await self.infer(*args, **kwargs)
         return await self.infer(*args, **kwargs)
 
     @abstractmethod

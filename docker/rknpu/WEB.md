@@ -1,0 +1,110 @@
+# 原版 Web 和 API · Rock 5B
+
+服务直接加载原项目的 `server/index.html`、`server/main.py`、任务队列和 `MangaTranslator`。单个进程内的执行器串行处理图片，检测、OCR 和 AOT 调用 RKNN。页面脚本、样式与图标沿用上游 CDN，浏览器需要能访问这些资源。
+
+## 启动
+
+按[模型清单](README.md)准备 Default、OCR48、AOT 和运行库。在板端仓库根目录运行以下命令。
+
+```bash
+bash rknpu.sh build
+MODEL_DIR=/path/to/models bash rknpu.sh serve
+docker logs --tail 20 manga-rknpu
+```
+
+离线构建使用 `bash rknpu.sh build --offline`。除了 requirements.txt 的预编译依赖，需在 wheels 内准备适用于 Python 3.11 ARM64 的 PyHyphen 4.0.4 和 Dockerfile 指定提交编译的 pydensecrf 1.0.post1。
+
+服务没有账号认证，仅绑定板端 127.0.0.1，端口可用 RKNPU_PORT 修改。在电脑上运行并保持 SSH 连接。
+
+```sh
+ssh -NT -L 127.0.0.1:8765:127.0.0.1:8765 rock5b
+```
+
+打开[原版页面](http://127.0.0.1:8765/)，选图后点击 Start Translating。Show Gallery 可以查看结果。历史图片保存在 512 MiB 临时文件系统，容器停止后清空，请及时下载。
+
+- Custom OpenAI 使用 OpenAI 兼容的 Chat Completions。请将以下变量保存到仓库之外的私有文件，每行一个，权限设为 600。启动时设置 `RKNPU_TRANSLATOR_ENV=/绝对路径/translator.env`。配置齐全后，API 和网页默认使用此翻译器。网页会保留用户后续主动选择的翻译器。仅将识别出的文字及翻译提示发给服务，HTTP 连接不加密。
+
+  ```dotenv
+  CUSTOM_OPENAI_API_BASE=https://api.example.com/v1
+  CUSTOM_OPENAI_MODEL=gpt-6-luna
+  CUSTOM_OPENAI_API_KEY=replace-with-your-key
+  ```
+
+- Original 保留原文并重新排版。No Text 用于擦字。
+- 有道和百度需要在启动容器前导出对应的 YOUDAO_APP_KEY、YOUDAO_SECRET_KEY 或 BAIDU_APP_ID、BAIDU_SECRET_KEY。选择它们会将识别文字发送给相应的翻译服务。未配置密钥时请用 Original 或 No Text。
+- 检测提供 Default、CTD、PaddleOCR、CRAFT 和 None，长边可选 1024、1536、2048、2560。较大图片会重叠分块，边界可能影响检测。识别可选 48px、32px、48px CTC，请备齐对应权重。修复可用 Default（AOT）、LaMa MPE、LaMa Large、SD、None 或 Original。AOT 和 LaMa 的 516、1024、2048、2560 为处理长边上限，不放大小图。灰色选项标明未配置或未接入。
+
+## 图片对比与处理详情
+
+在 Show Gallery 中点击缩略图或“对比与详情”。支持滑动对比、左右并排、原图和结果单独查看、放大及下载。每张新图片的详情保存在同一结果目录中。
+
+- original.png 为原图的无损 PNG，final.png 为处理结果，report.json 为本次执行的参数、耗时和设备记录。删除图库条目时一起删除，临时图库随容器停止清空。
+- 分步耗时按服务端处理进度计时，不含排队和传输，只列实际运行的步骤。CPU 负责调度、图像处理和 OCR 动态解码。远端翻译硬件未知。
+- models 按实际调用汇总。NPU 核编号从 0 开始。single 为单核，fused 为掩码 7 的三核融合，parallel 为多个独立上下文分图块运行。LaMa 仅在图块足够时才使用全部三个核心。核心掩码表示运行配置，不等同于实时利用率。每个模型的累计执行时间不含加载，多个核心并行时不能相加作为页面总耗时。
+- /translate/json 与 /translate/with-form/json 直接返回 report 字段。普通 API 不额外保存原图，仅 Web 图库保存对比文件。旧图没有报告时只能显示结果。
+
+## 文字检测
+
+| 网页 | detector.detector | MODEL_DIR/rknpu 下的文件 |
+|---|---|---|
+| Default | default | default_1536x2048.rknn 或 default_2048x1536.rknn |
+| CTD | ctd | ctd.rknn |
+| PaddleOCR | paddle | paddle.rknn，512×512 双输出，固定单核（核心掩码 4） |
+| CRAFT | craft | craft.rknn，384×384，包含 RefineNet 的文字和连接分数图 |
+| None | none | 无需检测模型，跳过文字识别、翻译和修复 |
+
+PaddleOCR 在这里负责定位文字，识别继续使用 OCR 下拉菜单中的模型。CRAFT 在高分辨率下需要较多图块。None 仍会返回图片，JSON 中的 translations 为空数组。检测器与修复器的 None 作用不同。
+
+```bash
+curl -F "image=@22.jpg" -F 'config={"detector":{"detector":"paddle","detection_size":1536},"translator":{"translator":"original"}}' http://127.0.0.1:8765/translate/with-form/json -o paddle.json
+```
+
+## 修复模型
+
+网页根据板端实际模型文件启用下拉选项。服务按请求加载模型，使用原项目提供的 RGB 图和文字掩码，合成时只替换掩码内像素。下面的文件路径相对于 MODEL_DIR/rknpu。
+
+| 选项 | inpainter.inpainter | 所需文件 |
+|---|---|---|
+| Default | default | aot.rknn |
+| LaMa MPE | lama_mpe | packed256.rknn |
+| LaMa Large | lama_large | balanced256.rknn |
+| SD | sd | sd/ 下的完整文件组 |
+
+LaMa 使用 256×256 图块和 192 像素步长。默认三个独立 NPU 核心分配图块，启动时设置 RKNPU_LAMA_CORES=1 可改用单上下文。必须使用适配的打包模型，MPE 输入含位置与方向，Large 使用缩放后的输入和输出。分块边界可能有接缝。
+
+SD 使用固定 256×256 画布，分辨率下拉框在此模式禁用。6 步适合预览，50 步需要数分钟，会占用当前队列。细网点和大面积修复效果可能不如 LaMa。将以下文件放在同一个 sd/ 目录。
+
+- ready-tag.rknn、selected_tags.csv
+- clip.rknn、merges.txt、vocab.json、embeddings.npz
+- sdenc.rknn、sddec.rknn、mmunet00.rknn 到 mmunet25.rknn
+
+使用与这些 RKNN 配套的 SD 1.5 inpaint 权重执行 `python docker/rknpu/export_sd_embeddings.py checkpoint.safetensors "$MODEL_DIR/rknpu/sd/embeddings.npz"`。该脚本只提取 CLIP 词表嵌入、位置嵌入和 UNet 时间步权重。RKNN 模型另备，不随镜像发布。
+
+## 原版 API
+
+切换模型时保留现有翻译参数。以下示例只擦字，返回完整 PNG。
+
+```bash
+curl -F "image=@22.jpg" -F 'config={"translator":{"translator":"none"},"inpainter":{"inpainter":"lama_mpe"}}' http://127.0.0.1:8765/translate/with-form/image -o mpe.png
+curl -F "image=@22.jpg" -F 'config={"translator":{"translator":"none"},"inpainter":{"inpainter":"sd","sd_steps":6}}' http://127.0.0.1:8765/translate/with-form/image -o sd.png
+```
+
+[Swagger](http://127.0.0.1:8765/docs) · [OpenAPI](http://127.0.0.1:8765/openapi.json)
+
+```sh
+curl -F "image=@22.jpg" http://127.0.0.1:8765/translate/with-form/json -o result.json
+curl -F "image=@22.jpg" http://127.0.0.1:8765/translate/with-form/image -o result.png
+curl -X POST http://127.0.0.1:8765/queue-size
+```
+
+PowerShell 使用 curl.exe。网页默认简体中文，API 沿用上游默认英文。配置好自定义翻译器后，可用以下命令指定简体中文。
+
+```bash
+curl -F "image=@22.jpg" -F 'config={"translator":{"translator":"custom_openai","target_lang":"CHS"}}' http://127.0.0.1:8765/translate/with-form/image -o translated.png
+```
+
+可通过 config 表单字段传入原版 JSON 配置，例如 `{"translator":{"translator":"none"},"ocr":{"ocr":"48px"}}`。原版网页使用 /translate/with-form/image/stream/web，脚本直接取完整图片请用 /translate/with-form/image。JSON 接口 /translate/json 支持 image 为图片 data URI，板端禁用远程 URL 取图和外部执行器注册。
+
+单图限静态 JPEG、PNG、WebP，最大 16 MiB、1200 万像素、单边 8192 像素。每个 POST 需要 Content-Length，整次请求限 32 MiB。避免同时运行 CLI 推理。
+
+用 `docker stop manga-rknpu` 停止服务，`docker start manga-rknpu` 恢复。请在停止前运行 `bash docker/rknpu/backup-gallery.sh /path/to/new-directory`，确认所有图片校验通过。临时挂载不能依靠 docker cp 备份。更新镜像后需移除已停止的旧容器并重新执行 serve。

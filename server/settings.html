@@ -1,0 +1,100 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rock 5B · 设置</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:0 4vw 60px;max-width:1260px;background:#f4f7fc;color:#192c43;font:15px/1.6 system-ui,sans-serif}
+nav,.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}nav{padding:24px 0;border-bottom:1px solid #dae2ee}a{color:#53657e;text-decoration:none}nav b{margin-right:auto}a:hover,.on,strong{color:#145eca}
+section{background:white;padding:22px;border:1px solid #dfe6ef;border-radius:14px;margin:16px 0}
+h1{font-size:26px;margin:28px 0 0}h2{font-size:18px;margin:0 0 10px}p,small,summary{color:#576d89}input,select,button{padding:9px;border:1px solid #c8d4e6;border-radius:7px;font:inherit;background:white;color:inherit;max-width:100%}
+input:not([type=radio],[type=checkbox]){display:block;width:100%}input{accent-color:#145eca}
+button,summary{cursor:pointer}button:hover,.primary{background:#145eca;color:white;border-color:#145eca}button:disabled,label:has(:disabled){opacity:.4;cursor:not-allowed}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr));gap:16px}.grid label select{display:block;width:100%}
+.mode{display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid #edf1f6;padding:12px 0}.mode small{display:block}.mode label{white-space:nowrap}
+#msg{position:sticky;top:6px;z-index:2;background:#123a6b;color:white;border-radius:8px;padding:10px}#msg:empty{display:none}
+em{color:#155bb5;background:#e5f0ff;border-radius:5px;padding:2px 6px;font:12px system-ui}
+.actions{position:sticky;bottom:0;background:#f4f7fc;padding:12px 0;border-top:1px solid #d9e2ed}
+@media(max-width:760px){.mode{display:block}section{padding:14px}nav b{width:100%}}
+</style>
+<nav><b>Rock 5B　/　设置</b><a href="/">返回翻译</a><a href="/settings/translation">翻译服务</a><a href="/settings/models">模型选择与设置</a><a href="/settings/guide">模型对比</a></nav>
+<div id="msg" role="status"></div><main></main>
+<script>
+const $=id=>document.getElementById(id),main=document.querySelector('main'), models=location.pathname.endsWith('/models')
+document.querySelector('a[href="'+location.pathname+'"]').className='on'
+const providers={},mnames={cpu:'CPU',single:'单核心',fused:'三核心融合',parallel:'三核心并行'}
+let data
+async function api(body){
+ let r=await fetch('/api/settings',body?{method:'POST',headers:{'X-Board-Settings':'1'},body:JSON.stringify(body)}:{cache:'no-store'})
+ let d=await r.json()
+ if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'请求失败，请检查输入')
+ return d
+}
+const msg=t=>$('msg').textContent=t
+function translation(){
+ main.innerHTML='<h1>翻译服务</h1><p>未勾选代理的服务直连。仅选择服务并运行翻译时才发送请求。已配置表示字段齐全，未验证账户或额度。</p><section><h2>共享代理</h2><input id="proxy" placeholder="http://192.168.1.10:7890"><small>由 Rock 5B 容器访问，支持 HTTP / HTTPS，不含账号密码。</small></section><div class="row"><label>跳转到 <select id="jump"></select></label><button class="primary" id="save">保存翻译设置</button></div><p>密钥仅存板端，留空保留。更改接口地址需重新填写密钥。HTTP 明文传输，仅在可信网络使用。</p>'
+ $('proxy').value=data.proxy
+ const tips={deepl:'根据密钥自动使用 Free 或 Pro 地址。',sakura:'使用 OpenAI 兼容文本接口。无鉴权的本地服务可不填密钥。',together:'使用独立的文本翻译接口。',gemini:'使用 Gemini 的 OpenAI 兼容文本接口。'}
+ const names={base:'API Base',model:'模型名称',id:'应用 ID',key:'API Key'}
+ for(const [k,title] of Object.entries(providers)){
+  const p=data.providers[k],card=document.createElement('section')
+  card.id='service-'+k
+  $('jump').add(new Option(title,card.id))
+  const heading=document.createElement('h2')
+  heading.textContent=title
+  const state=document.createElement('small')
+  state.textContent=p.configured?'　已配置':'　待配置'
+  heading.append(state)
+  card.append(heading)
+  const grid=document.createElement('div')
+  grid.className='grid'
+  for(const [field,env] of Object.entries(data.fields[k])){
+   const label=document.createElement('label')
+   const input=document.createElement('input')
+   input.id=k+field
+   label.textContent=(field==='key'&&k==='caiyun'?'Token':field==='key'&&p.id!==undefined?'应用密钥':k==='youdao'&&field==='id'?'应用 Key':names[field])+' · '+env
+   if(field==='key'){
+    input.type='password'
+    input.autocomplete='new-password'
+    input.placeholder=p.hasKey?'已保存，留空保留':k==='sakura'?'可选':'未填写'
+   }else{
+    input.value=p[field]
+    input.placeholder=field==='base'?'https://…/v1':field==='model'?'填写账户可用的模型 ID':''
+   }
+   label.append(input)
+   grid.append(label)
+  }
+  card.append(grid)
+  const row=document.createElement('div')
+  row.className='row'
+  for(const [field,text] of [['proxy','使用共享代理'],['clear','清除密钥']]){
+   const l=document.createElement('label'),box=document.createElement('input')
+   box.type='checkbox';box.id=k+field;box.checked=field==='proxy'&&p.proxy
+   if(field==='clear'){
+    box.disabled=!p.hasKey
+    box.onchange=()=>{$(k+'key').disabled=box.checked}
+   }
+   l.append(box,' '+text);row.append(l)
+  }
+  card.append(row)
+  if(tips[k]){const tip=document.createElement('small');tip.textContent=tips[k];card.append(tip)}
+  main.append(card)
+ }
+ $('jump').insertBefore(new Option('选择服务','',true,true),$('jump').firstChild)
+ $('jump').onchange=()=>{if($('jump').value)$($('jump').value).scrollIntoView({block:'center'})}
+ main.insertAdjacentHTML('beforeend','<button class="primary" id="saveBottom">保存翻译设置</button>')
+ $('save').onclick=$('saveBottom').onclick=()=>save()
+}
+function modes(){return Object.fromEntries(Object.keys(data.specs).map(k=>[k,document.querySelector('input[name="'+k+'"]:checked').value]))}
+async function save(){
+ let body={version:data.version}
+ if(models)body.modes=modes()
+ else{
+ body.proxy=$('proxy').value;body.providers={}
+ for(const k in providers){
+  const patch={proxy:$(k+'proxy').checked,clear:$(k+'clear').checked}
+  for(const field in data.fields[k])patch[field]=$(k+field).value
+  body.providers[k]=patch
+ }
+ }
+ try{data=await api(body);if(models)saveChoices();else translation();msg('已保存，下一次任务生效。')}catch(e){msg(e.message)}
+}
+const srNames={off:'关闭',waifu2x:'waifu2x CUnet ×2',manga:'MangaJaNai ×2',real:'Real-ESRGAN x2plus ×2',video:'AnimeVideo-v3 ×4',esrgan:'4xESRGAN ×4'}
+</script><script src="/settings/model-settings.js"></script></body></html>

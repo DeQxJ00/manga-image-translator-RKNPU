@@ -1,5 +1,6 @@
 import asyncio
 import builtins
+import os
 import io
 import re
 from base64 import b64decode
@@ -32,6 +33,16 @@ class BatchTranslateRequest(BaseModel):
     """Batch size, default is 4"""
 
 async def to_pil_image(image: Union[str, bytes]) -> Image.Image:
+    if os.getenv("MANGA_RKNPU_SERVER") == "1":
+        from manga_translator.rknpu.web import validate
+        if isinstance(image, str):
+            if not re.match(r'^data:image/.+;base64,', image):
+                raise HTTPException(422, "Use a file or a data URI on Rockchip")
+            try:
+                image = b64decode(image.split(',', 1)[1], validate=True)
+            except ValueError as exc:
+                raise HTTPException(422, "Invalid image data") from exc
+        validate(image)
     try:
         if isinstance(image, builtins.bytes):
             image = Image.open(io.BytesIO(image))

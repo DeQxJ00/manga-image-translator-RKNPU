@@ -31,7 +31,7 @@ class CustomOpenAiTranslator(ConfigGPT, CommonTranslator):
     # 是否包含模板，用于决定是否使用预设的提示模板
     _INCLUDE_TEMPLATE = False
 
-    def __init__(self, model=None, api_base=None, api_key=None, check_openai_key=False):
+    def __init__(self, model=None, api_base=None, api_key=None, check_openai_key=False, *, provider="custom_openai"):
         # If the user has specified a nested key to use for the model, append the key
         #   Otherwise: Use the `ollama` defaults.
         _CONFIG_KEY='ollama'
@@ -41,8 +41,18 @@ class CustomOpenAiTranslator(ConfigGPT, CommonTranslator):
         ConfigGPT.__init__(self, config_key=_CONFIG_KEY)
         self.model = model
         CommonTranslator.__init__(self)
-        self.client = openai.AsyncOpenAI(api_key=api_key or CUSTOM_OPENAI_API_KEY or "ollama") # required, but unused for ollama
-        self.client.base_url = api_base or CUSTOM_OPENAI_API_BASE
+        from ..rknpu.settings import connection
+        self.provider = provider
+        cfg = connection(provider)
+        if not cfg and provider != "custom_openai":
+            raise ValueError("Board provider requires a settings snapshot")
+        if cfg:
+            self.model = cfg["model"]
+            http = openai.DefaultAsyncHttpxClient(proxy=cfg["proxy"], trust_env=False, follow_redirects=False)
+            self.client = openai.AsyncOpenAI(api_key=cfg["key"] or "local", base_url=cfg["base"], http_client=http)
+        else:
+            self.client = openai.AsyncOpenAI(api_key=api_key or CUSTOM_OPENAI_API_KEY or "ollama")
+            self.client.base_url = api_base or CUSTOM_OPENAI_API_BASE
         self.token_count = 0
         self.token_count_last = 0
 
@@ -225,20 +235,18 @@ class CustomOpenAiTranslator(ConfigGPT, CommonTranslator):
 
         messages.append({'role': 'user', 'content': prompt})
 
+        options = {}
+        if self.provider == "custom_openai":
+            options.update(max_tokens=self._MAX_TOKENS // 2, temperature=self.temperature, top_p=self.top_p)
         response = await self.client.chat.completions.create(
-            model=self.model or CUSTOM_OPENAI_MODEL,
-            messages=messages,
-            max_tokens=self._MAX_TOKENS // 2,
-            temperature=self.temperature,
-            top_p=self.top_p,
-        )
+            model=self.model or CUSTOM_OPENAI_MODEL, messages=messages, **options)
 
         self.logger.debug('\n-- GPT Response (raw) --')
         self.logger.debug(response.choices[0].message.content)
         self.logger.debug('------------------------\n')
 
 
-        self.token_count += response.usage.total_tokens
-        self.token_count_last = response.usage.total_tokens
+        self.token_count_last = getattr(response.usage, "total_tokens", 0) or 0
+        self.token_count += self.token_count_last
 
         return response.choices[0].message.content

@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>模型对比 · Rock 5B</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:0 4vw 52px;max-width:1420px;background:#f4f7fc;color:#192c43;font:15px/1.6 system-ui,sans-serif}
+nav,header,.row,.title{display:flex;align-items:center;flex-wrap:wrap;gap:14px}nav{padding:21px 0;border-bottom:1px solid #d2deed}nav b,.title b{margin-right:auto}
+a{color:#155ebd;text-decoration:none}a:hover{text-decoration:underline}h1{font-size:28px;margin:22px 0 0}h2{font-size:18px;margin:0}
+p,small,summary{color:#526681}p{margin:6px 0 14px}small{font-size:13px}button{cursor:pointer;font:inherit;border:1px solid #c6d5e7;border-radius:9px;padding:8px 16px;color:inherit;background:white}
+button:hover{border-color:#266ad1}button[aria-pressed=true]{background:#175cc0;color:#fff;border-color:#175cc0}
+main{display:grid;grid-template-columns:minmax(0,0.9fr) minmax(0,1.1fr);gap:22px;align-items:start;margin-top:18px}
+aside,article,details{background:white;border:1px solid #dfe6ef;border-radius:14px;padding:18px}aside{position:sticky;top:12px}
+#base{font:inherit;color:#18569d;border:1px solid #c6d5e7;border-radius:7px;background:white;padding:5px;max-width:70%}
+#picture{position:relative;overflow:hidden;background:#e8eef7;margin:12px auto;aspect-ratio:1654/1170;width:min(100%,79.16vh);border-radius:7px;isolation:isolate}
+#picture img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none}
+#picture input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:ew-resize;touch-action:pan-y}
+#picture:focus-within{outline:3px solid #91bdf7}
+#tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+#tools .row{gap:5px}#tools button{padding:4px 9px}#tools button:disabled{opacity:.45;cursor:default}
+#percent{min-width:46px;font-variant-numeric:tabular-nums}
+#picture.zoomed{touch-action:none;cursor:grab;user-select:none}
+#picture.zoomed input{pointer-events:none}
+#reveal{position:absolute;inset:0;clip-path:inset(0 0 0 var(--split))}
+#bar{position:absolute;inset:0 auto 0 var(--split);background:#2474dc;width:2px;pointer-events:none}
+#bar:before{content:'↔';position:absolute;top:48%;left:-15px;border-radius:50%;background:#175cc0;color:white;width:32px;line-height:32px;text-align:center}
+#picture span{position:absolute;top:7px;left:7px;background:#152d49de;color:white;border-radius:6px;padding:2px 9px;pointer-events:none;font-size:13px}
+#picture span+span{left:auto;right:7px}
+#list{display:grid;gap:10px}.card{display:block;text-align:left;padding:14px 16px;border-radius:12px;width:100%}
+.card[aria-pressed=true]{background:#edf5ff;color:#182e49;box-shadow:inset 3px 0 #175cc0}
+.card strong{font-variant-numeric:tabular-nums;color:#1657b1;font-size:17px}
+.line{display:block;margin-top:5px;font-size:14px}.plus{color:#057367}.minus{color:#a75517}
+.meter{height:4px;background:#dce6f4;margin-top:7px;border-radius:5px;display:block}.meter i{display:block;background:#5794df;height:100%;border-radius:5px}
+.title{gap:6px}#note{margin-top:0}.row{gap:10px}.row button{padding:5px 10px;font-size:14px}details{margin-top:16px}summary{cursor:pointer;font-weight:600}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;margin-top:10px;font-size:14px}td,th{text-align:left;white-space:nowrap;padding:6px 10px;border-bottom:1px solid #dce6f4}th{color:#175cc0}tr.diff{background:#fff4df}
+#text{font-size:14px;margin-top:12px;overflow-wrap:anywhere}#status{color:#a44410}#archive img{width:100%;height:auto;border-radius:8px}#archive .row>a{flex:1 1 280px}
+@media(max-width:820px){main{grid-template-columns:1fr}aside{position:static}#picture{width:min(100%,60.8vh)}header{gap:6px}header button{padding:7px 10px}nav b{width:100%}aside{padding:12px}}
+#outline{position:absolute;inset:0;display:none;pointer-events:none}
+#mark{fill:#ffae2440;stroke:#ff6700;stroke-width:3;vector-effect:non-scaling-stroke}
+#ocr{min-width:0;margin-bottom:14px;padding:14px}
+main>section{min-width:0}
+#lineScroll{max-height:295px;margin-top:8px}
+#lines{margin:0;table-layout:fixed}
+#lines th,#lines td{padding:6px;white-space:normal;overflow-wrap:anywhere}
+#lines th{position:sticky;top:0;background:#edf3fa;z-index:1}
+#lines th:first-child{width:54px}
+#lines button{padding:2px 6px;min-width:32px;font-size:13px}
+#lines tbody tr{cursor:pointer}
+#lines tbody tr:hover{background:#edf6ff}
+#lines tbody tr.selected{background:#dbeafe;box-shadow:inset 3px 0 #175cc0}
+#text:not(:empty){padding:8px 12px;background:#edf5ff;border-radius:8px}
+@media(max-width:820px){#lines td,#lines th{font-size:12px;padding:4px}#lines th:first-child{width:43px}}
+</style></head>
+<body>
+<nav><b>Rock 5B　/　模型对比</b><a href="/">返回翻译</a><a href="/settings/models">模型选择与设置</a><a href="/settings/translation">翻译服务</a></nav>
+<h1>同一页漫画，不同处理效果</h1>
+<p><span id="sampleLabel">样例 00.jpg · 1654 × 1170 px</span> · RK3588。选择一个模式，拖动蓝线对照原图。耗时为该步骤的单页实测，越短越快。</p>
+<header id="tabs"></header><div id="status" role="status"></div>
+<main>
+<aside>
+<div class="title"><b id="name"></b><small id="metric"></small></div>
+<div id="tools"><label>左侧对照 <select id="base" aria-label="左侧对照"></select></label>
+<div class="row"><button id="less" aria-label="缩小">−</button><output id="percent"></output><button id="more" aria-label="放大">＋</button>
+<button id="actual" title="按处理结果的原始像素显示">1:1</button><button id="fit">适应窗口</button></div></div>
+<small>按结果图缩放 · 滚轮放大缩小，拖动查看细节，拖蓝线对比</small>
+<div id="picture" style="--split:42%">
+<img id="before" alt="原图"><div id="reveal"><img id="after" alt="处理结果"></div><svg id="outline" viewBox="0 0 1654 1170" preserveAspectRatio="none" aria-hidden="true"><polygon id="mark"/></svg><span>原图</span><span id="tag">处理后</span><div id="bar"></div><input type="range" min="0" max="100" value="42" aria-label="原图占比">
+</div>
+<div class="row"><button id="all">显示完整结果</button><button id="half">左右对比</button><a id="open" target="_blank" rel="noopener">查看原尺寸 ↗</a><a id="mask" target="_blank" rel="noopener" hidden>查看蒙版 ↗</a></div>
+<div id="text"></div>
+</aside>
+<section><article id="ocr" hidden>
+<div id="swapTools" hidden style="margin-bottom:12px">
+<div class="row"><input hidden type="file" id="swapFile" accept="image/jpeg,image/png,image/webp"><button id="swapButton">换图并测试</button><button id="restore" disabled>恢复样例</button></div>
+<small>上传到 Rock5B 进行 6 组识别，仅用于本页 OCR 对比。刷新后恢复样例。</small>
+<div id="swapProgress" role="status" style="overflow-wrap:anywhere"></div></div>
+<div class="row" style="margin-bottom:10px"><label>文字检测 <select id="ocrDetector"><option value="ctd">CTD</option><option value="default">Default (DBNet / ResNet-34)</option></select></label><small id="detSummary"></small></div>
+<div class="title"><b>逐框识别对照</b><div class="row"><button id="prevLine" disabled>上一框</button><button id="nextLine">下一框</button></div></div>
+<small>点击一行定位原图，点击图片文字框反查。浅黄色表示结果不同。</small>
+<div class="scroll" id="lineScroll"><table id="lines"></table></div>
+</article><p id="note"></p><div id="list"></div></section>
+</main>
+<details id="archive" hidden><summary>SD 6 步和 50 步 · 附带样例 00 的历史对照</summary><p>此组为同一张 1654 × 1170 图片的历史独立测试，包含检测到保存的全过程，运行环境和缓存策略与上方 Web 单步测试不同。点击查看原图或结果。</p><div class="row" id="extra"></div></details>
+
+<details><summary>怎么看这些数据</summary><p>上方耗时来自本机单次分步记录，包含本步计算与后处理，不包含前置步骤、预览编码、排队、上传和网页加载。模型加载、图片尺寸与文字数量都会影响结果。关闭放大时不执行该步骤。检测和修复的 None 仍会调用处理逻辑。各组独立测试，不能直接相加推算整页翻译耗时。</p><a href="/settings/models">选择模型与核心模式 →</a></details>
+<script>
+const groups={
+ det:['文字检测','检测长边设为 1536。蓝框表示检测出的文字行，框数多也可能是拆行或误检。',[
+ ['default','Default · DBNet / ResNet-34','保留较高分辨率，适合作为小字和密集文字的对照。','高清特征图占用较大，整页只有一块时无法分块并行。'],
+ ['ctd','CTD','针对漫画对白与文字块，适合先做整页检测。','小字或紧贴的文字可能合框，建议对照 DBNet。'],
+ ['paddle','PaddleOCR','可作为第二套检测结果，交叉检查漏字。','本页耗时较长。融合曾导致 NPU 挂起，已禁用。'],
+ ['craft','CRAFT','从字符位置组合文字行，可用来检查分散的拟声词。','本页框数最多，需排查同一句被拆成多个框的情况。'],
+ ['none','None · 关闭检测','保留图像，可单独使用放大功能。','不生成文字框，后续 OCR、翻译与修复会跳过。']]],
+ ocr:['文字识别','同一检测器下按位置对齐三种 OCR。切换检测器后重新编号，耗时仅计识别。蓝框为识别结果，橙框为当前选择。',[
+ ['48px','48px','较高的输入字高保留更多笔画。适合检查密集小字。','需要逐步解码，长文本耗时可能增加。'],
+ ['32px','32px','输入字高较小，适合先批量浏览清晰对白。','较小的输入字高可能丢失细笔画。'],
+ ['48px_ctc','48px CTC','不需要逐字生成，适合批量识别。','遇到超宽文字时可能回退 CPU。']]],
+ up:['放大','在检测前放大。网页预览缩放到相同大小，点击「查看原尺寸」检查网点和细线。放大倍率越高，后续内存开销越大。',[
+ ['off','关闭','保留原始像素，不增加处理时间。','原图模糊或文字过小时，不会补充细节。'],
+ ['cunet','waifu2x CUnet ×2','本组最快的 2 倍模型，适合清理线稿噪点。','细小网点可能被平滑掉。'],
+ ['manga','MangaJaNai ×2','针对漫画线条与网点，可用于检查黑白稿细节。','本页比 CUnet 慢，重点检查锐化后的文字边缘。'],
+ ['real','Real-ESRGAN x2plus ×2','可用于带纹理或压缩痕迹明显的原图。','可能生成原图没有的纹理。'],
+ ['video','AnimeVideo-v3 ×4','需要 4 倍输出时速度优势明显，适合动画风格画面。','输出像素数为原来的 16 倍，细线可能过度平滑。'],
+ ['sr','4xESRGAN ×4','适合放大检查线条边缘与纹理细节。','计算量大，锐化可能放大压缩伪影。']]],
+ fix:['图像修复','固定 CTD、48px CTC 和同一张蒙版，展示重新排字之前的底图。修复长边设为 1536，SD 内部使用 256 × 256。',[
+ ['default','Default · AOT','本页速度快，适合普通白底气泡和小面积遮挡。','复杂纹理可能糊成一片，需检查文字残留。'],
+ ['lama_large','LaMa Large','可尝试补齐跨越蒙版的线条和复杂背景，附带气泡残字清理。','本页比 MPE 和 AOT 慢，细线衔接仍需检查。'],
+ ['lama_mpe','LaMa MPE','使用蒙版位置编码，本页速度接近 AOT，也会清理气泡残字。','大面积缺失时仍可能出现纹理断层。'],
+ ['sd','SD · 6 步','能为缺失区域生成新内容，适合试修复杂背景。','本页最慢，可能改变原画细节。下方有 50 步对照。'],
+ ['none','None · 填白','直接将蒙版区域填白，白底气泡几乎无需等待。','彩色、渐变或网点背景会留下白块。'],
+ ['original','Original · 保留原图','不改动原背景，适合核对原画。','原文字也保留，继续排版可能导致新旧文字重叠。']]]
+}
+const $=id=>document.getElementById(id)
+const time=t=>t===0?'跳过':t<.01?(t*1000).toFixed(2)+' ms':t.toFixed(2)+' s'
+const url=file=>'/settings/guide/media/'+file+'?sample=00-v1'
+const mode={single:'单核',parallel:'并行',fused:'融合'}
+const slider=document.querySelector('#picture input')
+const picture=$('picture'),result=$('after')
+let ratio=1,cx=.5,cy=.5,drag=null,native=false
+function paint(){
+ const width=picture.getBoundingClientRect().width,height=picture.getBoundingClientRect().height
+ if(!width||!result.naturalWidth)return
+ const fit=width/result.naturalWidth
+ if(native)ratio=1/fit
+ ratio=Math.max(1,Math.min(32,ratio))
+ const edge=.5/ratio
+ cx=Math.max(edge,Math.min(1-edge,cx))
+ cy=Math.max(edge,Math.min(1-edge,cy))
+ const w=width*ratio,h=native?result.naturalHeight:height*ratio
+ for(const img of [$('before'),result,$('outline')]){
+  img.style.width=w+'px'
+  img.style.height=h+'px'
+  img.style.transform='translate('+Math.round(width/2-cx*w)+'px,'+Math.round(height/2-cy*h)+'px)'
+ }
+ picture.classList.toggle('zoomed',ratio>1)
+ $('percent').textContent=Math.round(100*fit*ratio)+'%'
+ $('actual').setAttribute('aria-pressed',native)
+ $('fit').setAttribute('aria-pressed',ratio===1)
+ $('less').disabled=ratio<=1
+ $('more').disabled=ratio>=32
+}
+function zoom(next,x=.5,y=.5){
+ const scale=Math.max(1,Math.min(32,next))
+ cx+=(x-.5)*(1/ratio-1/scale)
+ cy+=(y-.5)*(1/ratio-1/scale)
+ native=false
+ ratio=scale
+ paint()
+}
+$('actual').onclick=()=>{native=true;paint()}
+$('fit').onclick=()=>zoom(1)
+$('less').onclick=()=>zoom(ratio/1.5)
+$('more').onclick=()=>zoom(ratio*1.5)
+result.addEventListener('load',paint)
+new ResizeObserver(paint).observe(picture)
+function nearBar(x){
+ return !$('bar').hidden&&Math.abs(x-$('bar').getBoundingClientRect().left)<19
+}
+picture.addEventListener('pointerdown',e=>{
+ if(ratio<=1||!e.isPrimary||e.button!==0)return
+ e.preventDefault()
+ picture.setPointerCapture(e.pointerId)
+ drag={id:e.pointerId,x:e.clientX,y:e.clientY,cx,cy,bar:nearBar(e.clientX)}
+})
+picture.addEventListener('pointermove',e=>{
+ if(ratio<=1)return
+ if(!drag){
+  picture.style.cursor=nearBar(e.clientX)?'ew-resize':'grab'
+  return
+ }
+ if(e.pointerId!==drag.id)return
+ const r=picture.getBoundingClientRect()
+ if(drag.bar)split(Math.max(0,Math.min(100,100*(e.clientX-r.left)/r.width)))
+ else{
+  picture.style.cursor='grabbing'
+  cx=drag.cx-(e.clientX-drag.x)/(ratio*r.width)
+  cy=drag.cy-(e.clientY-drag.y)/(ratio*r.height)
+  paint()
+ }
+})
+picture.addEventListener('lostpointercapture',()=>{drag=null;picture.style.cursor=''})
+picture.addEventListener('wheel',e=>{
+ if(e.ctrlKey||e.metaKey||!e.deltaY)return
+ e.preventDefault()
+ const r=picture.getBoundingClientRect()
+ zoom(ratio*(e.deltaY<0?1.2:1/1.2),(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height)
+},{passive:false})
+function split(v){
+ slider.value=v
+ $('picture').style.setProperty('--split',v+'%')
+ $('bar').hidden=v==0||v==100
+ $('picture').querySelector('span').hidden=v<12
+ $('tag').hidden=v>80
+}
+slider.oninput=()=>split(slider.value)
+$('all').onclick=()=>split(0)
+$('half').onclick=()=>split(50)
+let data,samples
+function source(key){
+ if(data[key]?.image)return data[key].image
+ if(key.startsWith('ocr-')&&$('ocrDetector').value==='default')key='default-'+key
+ return url(['up-off','det-none','fix-original'].includes(key)?'00.jpg':key+(key.startsWith('up-')?'.png':'.jpg'))
+}
+let chosen=-1,reading='',press=null
+function highlight(){
+ const selected=data.regions[chosen]
+ $('outline').style.display=selected&&reading?'block':'none'
+ if(!selected||!reading){
+  $('prevLine').disabled=true
+  $('nextLine').disabled=!data.regions.length
+  for(const row of $('lines').querySelectorAll('.selected')){
+   row.classList.remove('selected')
+   row.querySelector('button').setAttribute('aria-pressed',false)
+  }
+  return
+ }
+ $('mark').setAttribute('points',selected.points.map(pt=>pt.join(',')).join(' '))
+ $('text').textContent='第 '+(chosen+1)+' 框 · '+(selected.values[reading]||'当前模型未识别')
+ for(const [i,row] of [...$('lines').tBodies[0].rows].entries()){
+  row.classList.toggle('selected',i===chosen)
+  row.querySelector('button').setAttribute('aria-pressed',i===chosen)
+ }
+ $('prevLine').disabled=chosen===0
+ $('nextLine').disabled=chosen===data.regions.length-1
+}
+function selectLine(i,focus=true){
+ if(!reading||!data.regions[i])return
+ chosen=i
+ highlight()
+ const row=$('lines').tBodies[0].rows[i],scroll=$('lineScroll')
+ scroll.scrollTop+=row.getBoundingClientRect().top-scroll.getBoundingClientRect().top-scroll.clientHeight/2+row.offsetHeight/2
+ if(!focus)return
+ split(0)
+ const pts=data.regions[i].points
+ const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1])
+ const w=Math.max(...xs)-Math.min(...xs),h=Math.max(...ys)-Math.min(...ys)
+ cx=(Math.min(...xs)+w/2)/pageW
+ cy=(Math.min(...ys)+h/2)/pageH
+ native=false
+ ratio=Math.max(1,Math.min(pageW/(w+34),pageH/(h+34),Math.max(ratio,1.5*pageW/picture.clientWidth)))
+ paint()
+ if(innerWidth<=820)picture.scrollIntoView({block:'center'})
+}
+function setupLines(){
+ const columns=groups.ocr[2]
+ $('lines').innerHTML='<thead><tr><th>框号</th><th>48px</th><th>32px</th><th>48px CTC</th></tr></thead><tbody></tbody>'
+ for(const [i,region] of data.regions.entries()){
+  const row=$('lines').tBodies[0].insertRow()
+  const values=columns.map(([k])=>region.values[k]||'未识别')
+  if(new Set(values).size>1)row.className='diff'
+  const b=document.createElement('button')
+  b.textContent=i+1
+  b.setAttribute('aria-label','定位第 '+(i+1)+' 框')
+  row.insertCell().append(b)
+  for(const value of values)row.insertCell().textContent=value
+  row.onclick=()=>selectLine(i)
+ }
+ $('prevLine').onclick=()=>selectLine(chosen<0?0:chosen-1)
+ $('nextLine').onclick=()=>selectLine(chosen+1)
+}
+picture.addEventListener('pointerdown',e=>{
+ if(!reading||!e.isPrimary||e.button!==0||nearBar(e.clientX)){press=null;return}
+ press={x:e.clientX,y:e.clientY,split:slider.value}
+},true)
+picture.addEventListener('pointerup',e=>{
+ const start=press
+ press=null
+ if(!start||!reading||Math.hypot(e.clientX-start.x,e.clientY-start.y)>5)return
+ const r=result.getBoundingClientRect()
+ const x=(e.clientX-r.left)*pageW/r.width,y=(e.clientY-r.top)*pageH/r.height
+ let hit=-1,nearest=Infinity
+ data.regions.forEach(({points},i)=>{
+  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1])
+  const distance=Math.hypot(Math.max(0,Math.min(...xs)-x,x-Math.max(...xs)),Math.max(0,Math.min(...ys)-y,y-Math.max(...ys)))
+  if(distance*r.width/pageW<5&&distance<nearest){hit=i;nearest=distance}
+ })
+ if(hit>=0){split(start.split);selectLine(hit,false)}
+},true)
+
+let custom=null,pageW=1654,pageH=1170
+function release(set){
+ if(!set)return
+ URL.revokeObjectURL(set.original)
+ for(const det of ['default','ctd'])for(const row of Object.values(set[det]))if(row.image)URL.revokeObjectURL(row.image)
+}
+async function preview(img,boxes){
+ const canvas=document.createElement('canvas')
+ canvas.width=img.naturalWidth
+ canvas.height=img.naturalHeight
+ const ctx=canvas.getContext('2d')
+ ctx.drawImage(img,0,0)
+ ctx.strokeStyle='#009bff'
+ ctx.lineWidth=2
+ for(const {points} of boxes){
+  ctx.beginPath()
+  for(const [x,y] of points)ctx.lineTo(x,y)
+  ctx.closePath()
+  ctx.stroke()
+ }
+ const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+ if(!blob)throw Error('生成预览失败')
+ return URL.createObjectURL(blob)
+}
+async function compare(file){
+ const progress=$('swapProgress'),input=$('swapFile')
+ const set={original:URL.createObjectURL(file),name:file.name,ctd:{},default:{}}
+ input.disabled=$('swapButton').disabled=$('restore').disabled=true
+ try{
+  progress.textContent='正在读取图片…'
+  const img=new Image()
+  img.src=set.original
+  await img.decode()
+  set.w=img.naturalWidth
+  set.h=img.naturalHeight
+  if(set.w*set.h>16000000)throw Error('图片超过 1600 万像素，请缩小后重试')
+  let count=0
+  for(const detector of [$('ocrDetector').value,$('ocrDetector').value==='ctd'?'default':'ctd']){
+   const rows=set[detector],regions=new Map()
+   for(const [ocr,title] of groups.ocr[2]){
+    progress.textContent=file.name+' · '+(++count)+'/6 · '+(detector==='ctd'?'CTD':'Default')+' + '+title+'，正在测试…'
+    const form=new FormData()
+    form.append('image',file)
+    form.append('params',JSON.stringify({stage:'ocr',detector,ocr,target_lang:'CHS',inpainter:'default',sd_steps:6,detection_size:1536,inpainting_size:1536}))
+    const res=await fetch('/api/settings/test',{method:'POST',headers:{'X-Board-Settings':'1'},body:form})
+    const {report,previews,detail}=await res.json()
+    if(!res.ok)throw Error(detail||'测试失败')
+    const det=previews.find(p=>p.stage==='detection'),out=previews.find(p=>p.stage==='ocr')
+    if(!det?.boxes||det.width!==set.w||det.height!==set.h)throw Error('图片尺寸或方向不匹配，请另存为 PNG 后重试')
+    if(!out&&det.boxes.length)throw Error('未收到 OCR 结果')
+    function stats(stage){
+     return {seconds:report.stages[stage]||0,modes:[...new Set(report.models.filter(m=>m.stage===stage&&m.mode).map(m=>m.mode))]}
+    }
+    rows['det-'+detector]??=stats('detection')
+    for(const {points} of det.boxes){
+     const key=JSON.stringify(points)
+     if(!regions.has(key))regions.set(key,{points,values:{}})
+    }
+    for(const {points,text} of out?.boxes||[]){
+     const key=JSON.stringify(points)
+     if(!regions.has(key))regions.set(key,{points,values:{}})
+     if(text)regions.get(key).values[ocr]=text
+    }
+    rows['ocr-'+ocr]={...stats('ocr'),texts:out?.texts||[],image:await preview(img,out?.boxes||[])}
+   }
+   rows.regions=[...regions.values()].sort((a,b)=>a.points[0][1]-b.points[0][1]||b.points[0][0]-a.points[0][0])
+  }
+  release(custom)
+  custom=set
+  progress.textContent='已完成全部 6 组，切换检测器即可对照。'
+  draw()
+ }catch(e){
+  release(set)
+  progress.textContent='换图失败，保留原结果。'+e.message
+ }finally{
+  input.value=''
+  input.disabled=$('swapButton').disabled=false
+  $('restore').disabled=!custom
+ }
+}
+$('swapButton').onclick=()=>$('swapFile').click()
+$('swapFile').onchange=e=>{if(e.target.files.length)compare(e.target.files[0])}
+$('restore').onclick=()=>{
+ release(custom)
+ custom=null
+ $('restore').disabled=true
+ $('swapProgress').textContent=''
+ draw()
+}
+$('swapTools').hidden=location.protocol==='file:'
+
+function draw(){
+ const [tab,model]=location.hash.slice(1).split('/')
+ const group=Object.hasOwn(groups,tab)?tab:'det'
+ const [,note,rows]=groups[group]
+ const active=rows.find(row=>row[0]===model)||rows[0]
+ const detector=group==='ocr'?$('ocrDetector').value:'ctd'
+ const uploaded=group==='ocr'&&custom
+ const next=(uploaded||samples)[detector]
+ pageW=uploaded?uploaded.w:1654
+ pageH=uploaded?uploaded.h:1170
+ $('sampleLabel').textContent=(uploaded?uploaded.name:'样例 00.jpg')+' · '+pageW+' × '+pageH+' px'
+ $('outline').setAttribute('viewBox','0 0 '+pageW+' '+pageH)
+ picture.style.aspectRatio=pageW+'/'+pageH
+ picture.style.width='min(100%, '+pageW+'px, '+(innerWidth<=820?43:56)*pageW/pageH+'vh)'
+ if(data!==next){
+  data=next
+  chosen=-1
+  setupLines()
+  $('lineScroll').scrollTop=0
+  $('base').dataset.group=''
+  zoom(1)
+ }
+ const selected=group+'-'+active[0],record=data[selected]
+ for(const button of $('tabs').children)button.setAttribute('aria-pressed',button.id==='tab-'+group)
+ $('note').textContent=group==='ocr'&&!data.regions.length?'未检测到文字，请切换检测器或换图。':note
+ $('name').textContent=group==='ocr'?(detector==='ctd'?'CTD':'Default')+' · '+active[1]:active[1]
+ $('detSummary').textContent=data.regions.length+' 个框 · 检测 '+time(data['det-'+detector].seconds)
+ $('status').textContent=''
+ $('mask').hidden=group!=='fix'
+ $('archive').hidden=group!=='fix'
+ $('ocr').hidden=group!=='ocr'
+ const path=source(selected)
+ const base=$('base')
+ if(base.dataset.group!==group){
+  base.dataset.group=group
+  base.replaceChildren(new Option('原图',''))
+  for(const [id,label] of rows)base.add(new Option(label,group+'-'+id))
+  base.onchange=()=>{
+   $('before').src=base.value?source(base.value):(uploaded?uploaded.original:url('00.jpg'))
+   $('picture').querySelector('span').textContent=base.value?'对照':'原图'
+   split(50)
+  }
+  base.onchange()
+ }
+ if(base.value===selected){base.value='';base.onchange()}
+ $('open').href=path
+ $('after').src=path
+ $('tag').textContent=group==='det'?'检测结果':group==='ocr'?'识别框':'处理后'
+ reading=group==='ocr'?active[0]:''
+ $('text').textContent=''
+ if(!reading)chosen=-1
+ highlight()
+ const metric=r=>group==='det'?r.lines+' 个框':group==='ocr'?r.texts.length+' 行':group==='up'?(r.factor||1)*1654+' × '+(r.factor||1)*1170:''
+ $('metric').textContent=metric(record)
+ const max=Math.max(...rows.map(row=>data[group+'-'+row[0]].seconds))
+ $('list').replaceChildren()
+ for(const row of rows){
+  const [k,title,pro,con]=row,r=data[group+'-'+k]
+  const card=document.createElement('button')
+  card.className='card'
+  card.setAttribute('aria-pressed',row===active)
+  const info=[metric(r),r.modes.length?'NPU · '+r.modes.map(x=>mode[x]).join(' + '):r.seconds?'CPU':'未执行'].filter(Boolean).join('　')
+  card.innerHTML='<span class="title"><b>'+title+'</b><small>'+info+'</small><strong>'+time(r.seconds)+'</strong></span><span class="meter"><i style="width:'+100*r.seconds/max+'%"></i></span><span class="line"><b class="plus">优点　</b>'+pro+'</span><span class="line"><b class="minus">注意　</b>'+con+'</span>'
+  card.onclick=()=>{location.hash=group+'/'+k;if(innerWidth<=820)$('picture').scrollIntoView({block:'center'})}
+  $('list').append(card)
+ }
+}
+function init(d){
+ data=d
+ data['up-off']={seconds:0,modes:[]}
+ for(const k of ['cunet','manga','real','video','sr'])data['up-'+k].factor=['video','sr'].includes(k)?4:2
+ for(const [id,[title]] of Object.entries(groups)){
+  const b=document.createElement('button')
+  b.id='tab-'+id;b.textContent=title;b.onclick=()=>{location.hash=id}
+  $('tabs').append(b)
+ }
+ for(const img of document.querySelectorAll('#picture img'))img.onerror=()=>{$('status').textContent='样例图片未安装或载入失败，请检查模型目录中的 guide00 文件夹。'}
+ $('before').src=url('00.jpg')
+ $('mask').href=url('mask.jpg')
+ samples={ctd:d,default:{...d,...d.defaultOCR}}
+ setupLines()
+ $('ocrDetector').onchange=draw
+ for(const n of [0,6,50]){
+  const a=document.createElement('a'),img=new Image(),r=data['archive-'+n]
+  a.target='_blank';a.rel='noopener';a.href=img.src=url(n?'archive-'+n+'.png':'00.jpg')
+  img.loading='lazy';img.alt=n?'SD '+n+' 步':'原图'
+  a.append(img,n?n+' 步 · 总计 '+time(r.seconds)+' · UNet '+time(r.unet):'00.jpg 原图')
+  $('extra').append(a)
+ }
+ window.addEventListener('hashchange',draw)
+ draw()
+}
+fetch('/settings/guide/data').then(r=>r.json()).then(init).catch(()=>{$('status').textContent='无法载入模型数据，请刷新重试。'})
+</script></body></html>

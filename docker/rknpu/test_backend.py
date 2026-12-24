@@ -1,0 +1,345 @@
+"""Unit checks runnable in the worker image without NPU access."""
+import os
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from manga_translator.rknpu import runtime, vision
+from manga_translator.detection.default import DefaultDetector, RockchipDefaultDetector
+
+
+class BackendTest(unittest.TestCase):
+    def test_settings_secrets_and_proxy(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from manga_translator.rknpu import settings
+        with TemporaryDirectory() as folder, patch.object(settings, "PATH", Path(folder)/"settings.json"):
+            data = settings.update(dict(version=0, proxy="http://localhost:3128", providers={
+                "baidu": dict(id="abc", key="private", proxy=True),
+                "youdao": dict(id="test", key="private", proxy=False)}))
+            self.assertNotIn("key", data["providers"]["baidu"])
+            self.assertEqual(settings.PATH.stat().st_mode & 0o777, 0o600)
+            with self.assertRaises(ValueError):
+                settings.update(dict(version=0, modes={}))
+            token = settings.current.set(settings.read())
+            try:
+                self.assertEqual(settings.connection("baidu")["proxy"], data["proxy"])
+                self.assertIsNone(settings.connection("youdao")["proxy"])
+            finally:
+                settings.current.reset(token)
+
+    def test_upscale_edges_and_alpha(self):
+        from PIL import Image
+        from manga_translator.rknpu import upscale
+        image = Image.new("RGBA", (97, 33), (240, 12, 18, 123))
+        with patch.object(upscale, "available", return_value=["waifu2x"]), patch.object(upscale, "Session") as session:
+            run = session.return_value.__enter__.return_value.run
+            run.return_value = [np.full((3, 192, 192), .5, np.float32)]
+            out = upscale.upscale(image, "waifu2x", 2)
+            self.assertEqual(out.size, (194, 66))
+            self.assertEqual(out.getpixel((193, 65)), (128, 128, 128, 123))
+            self.assertEqual(run.call_count, 2)
+            with self.assertRaises(ValueError):
+                upscale.check(image, "waifu2x", 4)
+
+    def test_compact_superresolution_guard(self):
+        from manga_translator.rknpu.upscale import pixel_limit
+        self.assertEqual(pixel_limit(None), 16_000_000)
+        self.assertEqual(pixel_limit(dict(stage="rendering", compact=True)), 16_000_000)
+        self.assertEqual(pixel_limit(dict(stage="upscaling", compact=False)), 16_000_000)
+        self.assertEqual(pixel_limit(dict(stage="upscaling", compact=True)), 32_000_000)
+
+    def test_parallel_decoder_order(self):
+        from manga_translator.rknpu import ocr, settings
+        import torch
+        token = settings.current.set({"modes": {"decoder": "parallel"}})
+        try:
+            with patch.object(ocr, "Session") as constructor:
+                model = constructor.return_value.__enter__.return_value
+                model.run.side_effect = lambda padded: [padded]
+                decoder = ocr.Decoder("ocr32")
+                x = torch.arange(101*320, dtype=torch.float32).reshape(101,320)
+                with decoder.batch():
+                    self.assertTrue(torch.equal(decoder.project("d1", x, 32), x))
+                self.assertEqual([c.kwargs["core"] for c in constructor.call_args_list], [1,2,4])
+        finally:
+            settings.current.reset(token)
+
+    def test_clip_two_prompts(self):
+        from manga_translator.rknpu import diffusion, settings
+        token = settings.current.set({"modes": {"sd/clip": "parallel"}})
+        try:
+            with patch.object(diffusion, "Session") as constructor:
+                model = constructor.return_value.__enter__.return_value
+                model.run_tensors.side_effect = lambda v: [v]
+                self.assertEqual(diffusion.paired("sd/clip", None, [9, 7]), [9, 7])
+                self.assertEqual(sorted(c.kwargs["core"] for c in constructor.call_args_list), [1, 2])
+        finally:
+            settings.current.reset(token)
+
+    def test_vae_modes_and_fallback(self):
+        from manga_translator.rknpu import settings, diffusion
+        keys = ("sd/sdenc", "sd/sddec")
+        settings.validate_modes({k: "cpu" for k in keys})
+        with self.assertRaises(ValueError):
+            settings.validate_modes({"sd/unet": "cpu"})
+        token = settings.current.set({"modes": {k: "cpu" for k in keys}})
+        try:
+            with patch.object(diffusion, "_cpu_model", side_effect=FileNotFoundError), \
+                    patch.object(diffusion, "paired", return_value=["fallback"]) as paired:
+                inputs = [np.zeros((32, 32, 4), np.float32)]
+                self.assertEqual(diffusion.vae(keys[1], inputs), ["fallback"])
+                paired.assert_called_once_with(keys[1], inputs[0].shape, inputs)
+        finally:
+            settings.current.reset(token)
+
+    def test_settings_modes(self):
+        from manga_translator.rknpu import settings
+        with self.assertRaises(ValueError):
+            settings.validate_modes({"paddle": "fused"})
+        token = settings.current.set({"modes": {k: spec[3] for k, spec in settings.SPECS.items()}})
+        try:
+            self.assertEqual(settings.mode("ocr48d5"), "fused")
+            self.assertEqual(settings.mode("ocr48_512x48"), "parallel")
+            self.assertEqual(settings.mode("sd/mmunet05"), "fused")
+            self.assertEqual(settings.cores("paddle", 6), [1, 2, 4])
+            self.assertEqual(settings.cores("paddle", 1), [1])
+        finally:
+            settings.current.reset(token)
+
+    def test_both_detectors_implement_their_interface(self):
+        self.assertFalse(DefaultDetector.__abstractmethods__)
+        self.assertFalse(RockchipDefaultDetector.__abstractmethods__)
+
+    def test_masked_edge_tiles_and_rgb_order(self):
+        image = np.zeros((197, 211, 3), dtype=np.uint8)
+        mask = np.zeros(image.shape[:2], dtype=np.uint8)
+        mask[0, 0] = mask[-1, -1] = 255
+        with patch.object(vision, "Session") as session:
+            call = session.return_value.__enter__.return_value.run
+            output = np.zeros((3, 256, 256), dtype=np.float32)
+            output[0] = 1
+            output[2] = -1
+            call.return_value = [output]
+            result = vision.inpaint(image, mask)
+            self.assertEqual(call.call_count, 2)
+            self.assertTrue(np.all(result[mask > 0] == [255, 128, 0]))
+            self.assertTrue(np.array_equal(result[mask == 0], image[mask == 0]))
+            self.assertFalse(image.any())
+
+    def test_report_isolation_and_core_modes(self):
+        from manga_translator.rknpu.report import Report
+        from manga_translator.config import Config
+        from PIL import Image
+        import json
+        config = Config()
+        config.translator.gpt_config = "SECRET_PATH"
+        report = Report(Image.new("RGB", (10, 10)), config)
+        config.detector.detection_size = 999
+        report.progress("inpainting")
+        for core in (1, 2, 4):
+            report.record("packed256", "NPU", .1, core)
+        report.record("test", "NPU", .2, 7)
+        report.record("paddle", "NPU", .3, 4)
+        from types import SimpleNamespace
+        data = report.finish(SimpleNamespace(textlines=[], text_regions=[]))
+        self.assertNotIn("SECRET_PATH", json.dumps(data))
+        self.assertNotEqual(data["parameters"]["detector"]["detection_size"], 999)
+        self.assertEqual([m["mode"] for m in data["models"]], ["parallel", "fused", "single"])
+        self.assertEqual(data["models"][0]["cores"], [0, 1, 2])
+        self.assertEqual(data["models"][2]["cores"], [2])
+        self.assertAlmostEqual(sum(data["stages"].values()), data["total_s"], places=5)
+
+    def test_text_detector_tiles_and_paddle_core(self):
+        from manga_translator.detection import rockchip_text
+        image = np.zeros((701, 499, 3), dtype=np.uint8)
+        for name, side, shape in (("paddle", 512, (1, 701, 499)), ("craft", 192, (2, 351, 250))):
+            with patch.object(rockchip_text, "Session") as session:
+                run = session.return_value.__enter__.return_value.run
+                run.return_value = [np.ones((shape[0], side, side), np.float32)]
+                scores = rockchip_text.score_maps(image, 701, name)
+                self.assertEqual(scores.shape, shape)
+                self.assertTrue((scores == 1).all())
+                if name == "paddle":
+                    self.assertEqual(session.call_args.kwargs["core"], 4)
+
+    def test_detection_tile_alignment(self):
+        from unittest.mock import Mock
+        model = Mock()
+        model.run.side_effect = lambda tile: (None, tile[:, :, 0], tile[:, :, :2].transpose(2, 0, 1))
+        for h, w in [(121, 103), (405, 562), (256, 256)]:
+            image = np.random.default_rng(44).integers(0, 255, (h, w, 3), dtype=np.uint8)
+            db, mask = vision._tiled_maps(image, model, (256, 256), ctd=True)
+            np.testing.assert_allclose(db.transpose(1, 2, 0), image[:, :, :2] / 255)
+            np.testing.assert_allclose(mask[0], image[:, :, 0] / 255)
+
+    def test_aot_resize_preserves_unmasked_pixels(self):
+        import asyncio
+        from manga_translator.inpainting import RockchipAOT
+        image = np.zeros((40, 60, 3), dtype=np.uint8)
+        mask = np.zeros((40, 60), dtype=np.uint8)
+        mask[15, 11] = 255
+        with patch.object(vision, "inpaint", side_effect=lambda x, m: np.full_like(x, 255)) as paint:
+            out = asyncio.run(RockchipAOT()._inpaint(image, mask, None, 30))
+            self.assertEqual(paint.call_args.args[0].shape, (20, 30, 3))
+            self.assertTrue(paint.call_args.args[1].any())
+            self.assertTrue((out[mask > 0] == 255).all())
+            self.assertFalse(out[mask == 0].any())
+
+    def test_lama_edges_and_core_partition(self):
+        from manga_translator.rknpu import lama
+        image = np.full((197, 211, 3), 18, dtype=np.uint8)
+        mask = np.zeros(image.shape[:2], dtype=np.uint8)
+        mask[:2, :2] = mask[-2:, -2:] = mask[190:195, 190:195] = 255
+        for variant, channels in [("mpe", 9), ("large", 4)]:
+            with patch.dict(os.environ, RKNPU_LAMA_CORES="3"), patch.object(lama, "Session") as session:
+                run = session.return_value.__enter__.return_value.run
+                run.return_value = [np.zeros((3, 256, 256), dtype=np.float32)]
+                output = lama.repair(image, mask, variant)
+                self.assertEqual(sorted(call.kwargs["core"] for call in session.call_args_list), [1, 2, 4])
+                self.assertEqual(run.call_count, 4)
+                self.assertEqual(run.call_args.args[0].shape, (256, 256, channels))
+                np.testing.assert_array_equal(output[mask == 0], image[mask == 0])
+                self.assertTrue((output[mask > 0] == (0 if variant == "mpe" else 128)).all())
+
+    def test_sd_steps_and_empty_mask(self):
+        from manga_translator.config import InpainterConfig
+        from manga_translator.rknpu import diffusion
+        self.assertEqual(InpainterConfig().sd_steps, 6)
+        with self.assertRaises(ValueError):
+            InpainterConfig(sd_steps=999)
+        image = np.ones((20, 30, 3), dtype=np.uint8)
+        np.testing.assert_array_equal(diffusion.repair(image, np.zeros((20, 30)), 50), image)
+
+    def test_sd_replaces_only_masked_pixels(self):
+        from manga_translator.rknpu import diffusion
+        import torch
+        image = np.full((31, 19, 3), 40, dtype=np.uint8)
+        mask = np.zeros(image.shape[:2], np.uint8)
+        mask[5:8, 3:9] = 255
+        for steps in (6, 50):
+            with patch.object(diffusion, "Session") as session, patch.object(diffusion, "condition"), \
+                 patch.object(diffusion.np, "load") as tables, patch.object(diffusion, "predict") as predict:
+                tables.return_value.__enter__.return_value.__getitem__.side_effect = {
+                    "weight0": np.zeros((1, 320), "f"), "weight2": np.zeros((1, 1), "f"),
+                    "bias0": np.zeros(1, "f"), "bias2": np.zeros(1, "f"),
+                }.__getitem__
+                predict.return_value = (torch.zeros(1, 4, 32, 32),) * 2
+                session.return_value.__enter__.return_value.run.side_effect = [
+                    [np.zeros(4096, "f")], [np.zeros(4096, "f")], [np.zeros(3*256*256, "f")]]
+                out = diffusion.repair(image, mask, steps)
+                self.assertEqual(predict.call_count, steps)
+                np.testing.assert_array_equal(out[mask == 0], image[mask == 0])
+                self.assertTrue((out[mask > 0] == 127).all())
+
+    def test_empty_mask_does_not_open_session(self):
+        image = np.zeros((3, 2, 3), dtype=np.uint8)
+        with patch.object(vision, "Session") as session:
+            result = vision.inpaint(image, np.zeros((3, 2), dtype=np.uint8))
+            session.assert_not_called()
+            self.assertIsNot(result, image)
+            with self.assertRaises(ValueError):
+                vision.inpaint(image, np.zeros((2, 3), dtype=np.uint8))
+
+    @patch.dict(os.environ, MANGA_RKNPU_CORE="3")
+    def test_reject_unknown_mask(self):
+        with self.assertRaises(ValueError):
+            with runtime.Session("missing", (1, 1, 3)):
+                self.fail()
+
+    @patch.object(runtime.Path, "is_file", return_value=True)
+    @patch.object(runtime, "library")
+    def test_release_on_error(self, load, exists):
+        lib = load.return_value
+        lib.rknn_init.return_value = lib.rknn_set_core_mask.return_value = 0
+        lib.rknn_inputs_set.return_value = lib.rknn_run.return_value = 0
+        lib.rknn_outputs_get.return_value = lib.rknn_outputs_release.return_value = 0
+        lib.rknn_destroy.return_value = 0
+        with self.assertRaisesRegex(RuntimeError, "copy failed"):
+            with runtime.Session("sample", (1, 1, 3)) as session:
+                with patch.object(np.ctypeslib, "as_array", side_effect=RuntimeError("copy failed")):
+                    session.run(np.zeros((1, 1, 3)))
+        lib.rknn_outputs_release.assert_called_once()
+        lib.rknn_destroy.assert_called_once()
+
+
+class ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def test_migrate_provider_settings(self):
+        import json
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from manga_translator.rknpu import settings
+        with TemporaryDirectory() as folder, patch.object(settings, "PATH", Path(folder)/"settings.json"):
+            old = settings.read()
+            old["providers"] = dict(custom_openai=dict(key="old-secret", base="http://old/v1", model="model", proxy=False))
+            settings.PATH.write_text(json.dumps(old))
+            self.assertEqual(set(settings.read()["providers"]), set(settings.ENV))
+            payload = dict(version=0, proxy="", providers={"custom_openai": dict(base="http://different/v1", proxy=False)})
+            with self.assertRaises(ValueError):
+                settings.update(payload)
+            payload["providers"]["custom_openai"].update(base="http://old/v1", key="")
+            self.assertNotIn("old-secret", json.dumps(settings.update(payload)))
+            self.assertEqual(settings.read()["providers"]["custom_openai"]["key"], "old-secret")
+
+    async def test_provider_clients(self):
+        from unittest.mock import AsyncMock, MagicMock
+        from types import SimpleNamespace
+        from manga_translator.rknpu import settings
+        from manga_translator.config import Translator, TranslatorConfig
+        from manga_translator.translators import TRANSLATORS
+        data = settings.read()
+        data["proxy"] = "http://localhost:8888"
+        token = settings.current.set(data)
+        try:
+            for name, values in data["providers"].items():
+                with self.subTest(name=name):
+                    for k in settings.ENV[name]:
+                        values[k] = "https://example.invalid/v1" if k == "base" else name + "-" + k
+                    values["proxy"] = True
+                    self.assertNotIn("key", settings.public(data)["providers"][name])
+                    config = TranslatorConfig(translator=name, target_lang="CHS")
+                    self.assertEqual(config.translator_gen.translators[0], Translator(name))
+                    client = TRANSLATORS[Translator(name)]()
+                    client.parse_args(config)
+                    if name in settings.CHAT:
+                        try:
+                            self.assertEqual(client.client.api_key, values["key"])
+                            response = SimpleNamespace(usage=None, choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))])
+                            with patch.object(client.client.chat.completions, "create", new=AsyncMock(return_value=response)) as send:
+                                self.assertEqual(await client._request_translation("Chinese", "test"), "ok")
+                                self.assertEqual(send.call_args.kwargs["model"], values["model"])
+                        finally:
+                            await client.client.close()
+                    else:
+                        payload = {"deepl": {"translations": [{"text": "ok"}]},
+                                   "caiyun": {"target": ["ok"]},
+                                   "youdao": {"translation": ["ok"]},
+                                   "baidu": {"trans_result": [{"dst": "ok"}]}}[name]
+                        with patch("aiohttp.ClientSession") as create:
+                            session = MagicMock()
+                            create.return_value.__aenter__.return_value = session
+                            send = session.get if name == "baidu" else session.post
+                            resp = MagicMock()
+                            send.return_value.__aenter__.return_value = resp
+                            resp.json = AsyncMock(return_value=payload)
+                            self.assertEqual(await client._translate("auto", "zh", ["hello"]), ["ok"])
+                            self.assertEqual(send.call_args.kwargs["proxy"], data["proxy"])
+        finally:
+            settings.current.reset(token)
+
+
+class WebTests(unittest.TestCase):
+    def test_upload(self):
+        from manga_translator.rknpu.web import validate
+        from fastapi import HTTPException
+        import cv2
+        validate(cv2.imencode(".png", np.zeros((4, 4, 3), np.uint8))[1].tobytes())
+        for data, status in [(b"invalid", 415), (b"x" * (16 * 1024**2 + 1), 413)]:
+            with self.assertRaises(HTTPException) as error:
+                validate(data)
+            self.assertEqual(error.exception.status_code, status)
+
+
+if __name__ == "__main__":
+    unittest.main()

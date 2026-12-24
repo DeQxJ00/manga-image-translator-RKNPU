@@ -1,7 +1,7 @@
 [project]
-name = "manga-image-translator"
+name = "manga-image-translator-rknpu"
 version = "0.1.0"
-description = ""
+description = "Manga text detection, OCR and inpainting on Rockchip RK3588 with RKNN"
 authors = []
 readme = "README.md"
 requires-python = ">=3.12"

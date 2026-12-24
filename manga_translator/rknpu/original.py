@@ -1,0 +1,133 @@
+"""Run the upstream server with one in-process Rockchip executor."""
+import asyncio
+from contextvars import copy_context
+from concurrent.futures import ThreadPoolExecutor
+import logging
+
+import cv2
+from fastapi.responses import JSONResponse
+from manga_translator import MangaTranslator
+from server.main import app, executor_instances, RESULT_ROOT
+from . import settings, admin
+from .report import Report, active, save_report
+
+
+class BoardExecutor:
+    busy = False
+    engine = None
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rockchip")
+
+    def free_executor(self):
+        self.busy = False
+
+    def run(self, image, config, progress):
+        if not 256 <= config.detector.detection_size <= 2560:
+            raise ValueError("Detection size must be between 256 and 2560")
+        if config.upscale.upscale_ratio:
+            from .upscale import check
+            check(image, config.upscale.upscaler.value, config.upscale.upscale_ratio, getattr(config, "_lab", None))
+        if self.engine is None:
+            cv2.setNumThreads(1)
+            self.runner = asyncio.Runner()
+            self.engine = MangaTranslator({"kernel_size": 3})
+        engine = self.engine
+        engine._is_streaming_mode = getattr(config, "_web_frontend_optimized", False)
+        data = settings.read()
+        lab = getattr(config, "_lab", None)
+        if lab:
+            data["modes"].update(lab["modes"])
+            data["_test"] = lab
+        token = settings.current.set(data)
+        try:
+            return self.runner.run(self.process(engine, image, config, progress), context=copy_context())
+        finally:
+            settings.current.reset(token)
+
+    async def process(self, engine, image, config, progress):
+        from ..translators import translator_cache
+        data = settings.current.get()
+        if getattr(self, "version", None) != data["version"]:
+            for name in settings.ENV:
+                client = getattr(translator_cache.pop(name, None), "client", None)
+                if client:
+                    await client.close()
+            self.version = data["version"]
+        report = Report(image, config)
+        report.settings["modes"] = data["modes"]
+        provider = data["providers"].get(config.translator.translator.value)
+        if provider:
+            report.settings["translator"]["proxy_enabled"] = provider["proxy"]
+            if "model" in provider:
+                report.settings["translator"]["model"] = provider["model"]
+        report.settings["kernel_size"] = engine.kernel_size
+        token = active.set(report)
+
+        async def track(state, finished):
+            if not state.startswith("final_ready:"):
+                report.progress(state)
+                await progress(state, finished)
+
+        engine.add_progress_hook(track)
+        try:
+            try:
+                ctx = await engine.translate(image, config)
+            except admin.StageDone as done:
+                ctx = done.args[0]
+            if engine._is_streaming_mode:
+                folder = engine._get_image_subfolder()
+                directory = RESULT_ROOT / folder
+                directory.mkdir(parents=True, exist_ok=True)
+                if not getattr(ctx, "use_placeholder", False):
+                    ctx.result.save(directory / "final.png", format="PNG")
+                source = image.convert("RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB")
+                source.info.clear()
+                source.save(directory / "original.png")
+            ctx.report = report.finish(ctx)
+            if engine._is_streaming_mode:
+                save_report(directory, ctx.report)
+                await progress(f"final_ready:{folder}", True)
+            return ctx
+        except Exception:
+            logging.exception("Rockchip translation failed")
+            raise
+        finally:
+            engine._progress_hooks.remove(track)
+            active.reset(token)
+
+    async def sent(self, image, config, sender=None):
+        loop = asyncio.get_running_loop()
+
+        async def progress(state, finished):
+            if sender:
+                loop.call_soon_threadsafe(sender, 1, state.encode())
+
+        return await loop.run_in_executor(self.pool, self.run, image, config, progress)
+
+    async def sent_stream(self, image, config, sender):
+        sender(0, await self.sent(image, config, sender))
+
+    async def sent_batch(self, images, config, batch_size):
+        return [await self.sent(image, config) for image in images]
+
+
+executor = BoardExecutor()
+executor_instances.register(executor)
+admin.mount(app, executor)
+
+
+@app.middleware("http")
+async def local_only(request, call_next):
+    if request.url.path.startswith(("/settings", "/api/settings")):
+        if request.url.hostname not in ("127.0.0.1", "localhost", "::1") or (
+                request.method != "GET" and request.headers.get("x-board-settings") != "1"):
+            return JSONResponse({"detail": "Local settings only"}, status_code=403)
+    origin = request.headers.get("origin")
+    if origin and origin != f"http://{request.headers['host']}":
+        return JSONResponse({"detail": "Cross-origin request denied"}, status_code=403)
+    if request.url.path.startswith(("/register", "/execute/", "/simple_execute/")):
+        return JSONResponse({"detail": "Local executor only"}, status_code=404)
+    if request.method == "POST" and request.url.path != "/queue-size":
+        length = request.headers.get("content-length", "")
+        if not length.isdigit() or int(length) > 32 * 1024**2:
+            return JSONResponse({"detail": "Expected at most 32 MiB"}, status_code=413)
+    return await call_next(request)

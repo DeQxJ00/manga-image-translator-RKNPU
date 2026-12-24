@@ -4,21 +4,75 @@ import cv2
 import numpy as np
 
 from .common import CommonInpainter, OfflineInpainter
-from .inpainting_aot import AotInpainter
-from .inpainting_lama_mpe import LamaMPEInpainter, LamaLargeInpainter
-from .inpainting_sd import StableDiffusionInpainter
-from .none import NoneInpainter
-from .original import OriginalInpainter
 from ..config import Inpainter, InpainterConfig
+from ..rknpu import enabled, worker_only
 
-INPAINTERS = {
-    Inpainter.default: AotInpainter,
-    Inpainter.lama_large: LamaLargeInpainter,
-    Inpainter.lama_mpe: LamaMPEInpainter,
-    Inpainter.sd: StableDiffusionInpainter,
-    Inpainter.none: NoneInpainter,
-    Inpainter.original: OriginalInpainter,
-}
+
+class RockchipTiled(CommonInpainter):
+    def repair(self, image, mask):
+        raise NotImplementedError
+
+    async def _inpaint(self, image, mask, config, inpainting_size=1024, verbose=False):
+        h, w = image.shape[:2]
+        if inpainting_size <= 0 or max(h, w) <= inpainting_size:
+            return self.repair(image, mask)
+        scale = inpainting_size / max(h, w)
+        size = (max(1, round(w * scale)), max(1, round(h * scale)))
+        small = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+        holes = cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_AREA) > 0
+        restored = cv2.resize(self.repair(small, holes), (w, h), interpolation=cv2.INTER_CUBIC)
+        return np.where((mask > 0)[..., None], restored, image)
+
+
+class RockchipAOT(RockchipTiled):
+    def repair(self, image, mask):
+        from ..rknpu.vision import inpaint
+        return inpaint(image, mask)
+
+
+class RockchipLaMa(RockchipTiled):
+    def __init__(self, variant):
+        super().__init__()
+        self.variant = variant
+
+    def repair(self, image, mask):
+        from ..rknpu.lama import repair
+        return repair(image, mask, self.variant)
+
+
+class RockchipSD(CommonInpainter):
+    async def _inpaint(self, image, mask, config, inpainting_size=1024, verbose=False):
+        from ..rknpu.diffusion import repair
+        return repair(image, mask, getattr(config, "sd_steps", 6))
+
+
+INPAINTERS = {}
+if not worker_only():
+    from .inpainting_aot import AotInpainter
+    from .inpainting_lama_mpe import LamaMPEInpainter, LamaLargeInpainter
+    from .inpainting_sd import StableDiffusionInpainter
+    from .none import NoneInpainter
+    from .original import OriginalInpainter
+
+    INPAINTERS.update({
+        Inpainter.default: AotInpainter,
+        Inpainter.lama_large: LamaLargeInpainter,
+        Inpainter.lama_mpe: LamaMPEInpainter,
+        Inpainter.sd: StableDiffusionInpainter,
+        Inpainter.none: NoneInpainter,
+        Inpainter.original: OriginalInpainter,
+    })
+if enabled():
+    from .none import NoneInpainter
+    from .original import OriginalInpainter
+    INPAINTERS[Inpainter.none] = NoneInpainter
+    INPAINTERS[Inpainter.original] = OriginalInpainter
+    INPAINTERS[Inpainter.default] = RockchipAOT
+    if worker_only():
+        from functools import partial
+        INPAINTERS[Inpainter.lama_large] = partial(RockchipLaMa, "large")
+        INPAINTERS[Inpainter.lama_mpe] = partial(RockchipLaMa, "mpe")
+        INPAINTERS[Inpainter.sd] = RockchipSD
 inpainter_cache = {}
 
 

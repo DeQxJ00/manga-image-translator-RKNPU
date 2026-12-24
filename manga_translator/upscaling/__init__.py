@@ -6,6 +6,7 @@ from .waifu2x import Waifu2xUpscaler
 from .esrgan import ESRGANUpscaler
 from .esrgan_pytorch import ESRGANUpscalerPytorch
 from ..config import Upscaler
+from ..rknpu import enabled
 
 UPSCALERS = {
     Upscaler.waifu2x: Waifu2xUpscaler,
@@ -23,11 +24,16 @@ def get_upscaler(key: Upscaler, *args, **kwargs) -> CommonUpscaler:
     return upscaler_cache[key]
 
 async def prepare(upscaler_key: Upscaler):
+    if enabled():
+        return
     upscaler = get_upscaler(upscaler_key)
     if isinstance(upscaler, OfflineUpscaler):
         await upscaler.download()
 
 async def dispatch(upscaler_key: Upscaler, image_batch: List[Image.Image], upscale_ratio: int, device: str = 'cpu') -> List[Image.Image]:
+    if enabled():
+        from ..rknpu.upscale import upscale
+        return [upscale(image, upscaler_key.value, upscale_ratio) for image in image_batch]
     if upscale_ratio == 1:
         return image_batch
     upscaler = get_upscaler(upscaler_key)

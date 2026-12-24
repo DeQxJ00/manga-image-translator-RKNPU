@@ -41,8 +41,13 @@ class YoudaoTranslator(CommonTranslator):
 
     def __init__(self):
         super().__init__()
-        if not YOUDAO_APP_KEY or not YOUDAO_SECRET_KEY:
-            raise MissingAPIKeyException('Please set the YOUDAO_APP_KEY and YOUDAO_SECRET_KEY environment variables before using the youdao translator.')
+        from ..rknpu.settings import connection
+        cfg = connection("youdao")
+        self.app_id = cfg["id"] if cfg else YOUDAO_APP_KEY
+        self.secret = cfg["key"] if cfg else YOUDAO_SECRET_KEY
+        self.proxy = cfg["proxy"] if cfg else None
+        if not self.app_id or not self.secret:
+            raise MissingAPIKeyException('Please set the application ID and secret before using the youdao translator.')
 
     async def _translate(self, from_lang, to_lang, queries):
         data = {}
@@ -53,9 +58,9 @@ class YoudaoTranslator(CommonTranslator):
         curtime = str(int(time.time()))
         data['curtime'] = curtime
         salt = str(uuid.uuid1())
-        signStr = YOUDAO_APP_KEY + self._truncate(query_text) + salt + curtime + YOUDAO_SECRET_KEY
+        signStr = self.app_id + self._truncate(query_text) + salt + curtime + self.secret
         sign = sha256_encode(signStr)
-        data['appKey'] = YOUDAO_APP_KEY
+        data['appKey'] = self.app_id
         data['q'] = query_text
         data['salt'] = salt
         data['sign'] = sign
@@ -78,5 +83,5 @@ class YoudaoTranslator(CommonTranslator):
     async def _do_request(self, data):
         headers = {'Content-Type': 'application/x-www-form-urlencoded'}
         async with aiohttp.ClientSession() as session:
-            async with session.post(self._API_URL, data=data, headers=headers) as resp:
+            async with session.post(self._API_URL, data=data, headers=headers, proxy=self.proxy, allow_redirects=False) as resp:
                 return await resp.json()

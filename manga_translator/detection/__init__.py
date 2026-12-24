@@ -1,22 +1,35 @@
 import numpy as np
 
-from .default import DefaultDetector
-from .dbnet_convnext import DBConvNextDetector
-from .ctd import ComicTextDetector
-from .craft import CRAFTDetector
-from .paddle_rust import PaddleDetector
-from .none import NoneDetector
+from ..rknpu import enabled, worker_only
+from .default import DefaultDetector, RockchipDefaultDetector
 from .common import CommonDetector, OfflineDetector
 from ..config import Detector
 
 DETECTORS = {
-    Detector.default: DefaultDetector,
-    Detector.dbconvnext: DBConvNextDetector,
-    Detector.ctd: ComicTextDetector,
-    Detector.craft: CRAFTDetector,
-    Detector.paddle: PaddleDetector,
-    Detector.none: NoneDetector,
+    Detector.default: RockchipDefaultDetector if enabled() else DefaultDetector,
 }
+if not worker_only():
+    from .dbnet_convnext import DBConvNextDetector
+    from .ctd import ComicTextDetector
+    from .craft import CRAFTDetector
+    from .paddle_rust import PaddleDetector
+    from .none import NoneDetector
+
+    DETECTORS.update({
+        Detector.dbconvnext: DBConvNextDetector,
+        Detector.ctd: ComicTextDetector,
+        Detector.craft: CRAFTDetector,
+        Detector.paddle: PaddleDetector,
+        Detector.none: NoneDetector,
+    })
+if enabled() and worker_only():
+    from .rockchip_ctd import RockchipCTD
+    from .rockchip_text import RockchipCraft, RockchipPaddle
+    from .none import NoneDetector
+    DETECTORS.update({Detector.craft: RockchipCraft, Detector.paddle: RockchipPaddle,
+                      Detector.none: NoneDetector})
+    DETECTORS[Detector.ctd] = RockchipCTD
+
 detector_cache = {}
 
 def get_detector(key: Detector, *args, **kwargs) -> CommonDetector:
