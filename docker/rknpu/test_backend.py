@@ -358,7 +358,7 @@ class WebTests(unittest.TestCase):
         from manga_translator.rknpu.suwayomi import Profile
         for mode in ("all", "any"):
             self.assertTrue(Profile(size_match=mode).matches_size(9, 7))
-            self.assertFalse(Profile(size_match=mode, min_height=8).matches_size(9, 7))
+            self.assertFalse(Profile(size_match=mode, max_width=None, min_height=8).matches_size(9, 7))
             rule = Profile(size_match=mode, min_width=9, max_width=9, max_height=7)
             self.assertTrue(rule.matches_size(9, 7))
             self.assertEqual(rule.matches_size(9, 8), mode == "any")
@@ -429,3 +429,7 @@ class WebTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+        for pre in (False, True):
+            self.assertTrue(Profile().matches_size(1200, 1500, pre=pre))
+            self.assertFalse(Profile().matches_size(1201, 1500, pre=pre))
+            self.assertTrue(Profile(max_width=None, pre_max_width=None).matches_size(1201, 1500, pre=pre))

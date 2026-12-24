@@ -38,13 +38,13 @@ class Profile(BaseModel):
     upscaler: Scale = "waifu2x"
     size_match: Literal["all", "any"] = "all"
     min_width: int | None = Field(None, ge=1)
-    max_width: int | None = Field(None, ge=1)
+    max_width: int | None = Field(1200, ge=1)
     min_height: int | None = Field(None, ge=1)
     max_height: int | None = Field(None, ge=1)
 
     pre_size_match: Literal["all", "any"] = "all"
     pre_min_width: int | None = Field(None, ge=1)
-    pre_max_width: int | None = Field(None, ge=1)
+    pre_max_width: int | None = Field(1200, ge=1)
     pre_min_height: int | None = Field(None, ge=1)
     pre_max_height: int | None = Field(None, ge=1)
 
