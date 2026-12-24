@@ -154,3 +154,33 @@ curl -F "image=@22.jpg" -F 'config={"translator":{"translator":"custom_openai","
 单图限静态 JPEG、PNG、WebP，最大 16 MiB、1200 万像素、单边 8192 像素。每个 POST 需要 Content-Length，整次请求限 32 MiB。避免同时运行 CLI 推理。
 
 用 `docker stop manga-rknpu` 停止服务，`docker start manga-rknpu` 恢复。请在停止前运行 `bash docker/rknpu/backup-gallery.sh /path/to/new-directory`，确认所有图片校验通过。临时挂载不能依靠 docker cp 备份。更新镜像后需移除已停止的旧容器并重新执行 serve。
+
+### 异步翻译任务
+
+旧版 Suwayomi 的单页地址已移至 `POST /translate/single`，请更新客户端。同步整话接口仍为 `POST /translate/batch`。原版 Web 流式接口不变。
+
+[异步任务页](http://127.0.0.1:8765/settings/jobs) 和下列接口使用同一任务列表。原版 Web 和同步 API 共用板端执行器，但不在此列表中。服务内所有访问者均能查看、下载或取消任务，仅适合受信任的局域网。
+
+| 方法与路径 | 行为 |
+|---|---|
+| POST /translate/jobs/single | multipart 上传一个 image |
+| POST /translate/jobs/batch | 多个 images 或一个 archive，支持可选 batch_limit，与同步整话限制相同 |
+| GET /translate/jobs | 最新提交在前 |
+| GET /translate/jobs/{id} | 查询状态、阶段和页数 |
+| GET /translate/jobs/{id}/result | 下载图片或 ZIP，未完成返回 409 |
+| POST /translate/jobs/{id}/cancel | 取消排队任务，运行中的任务在后续进度检查点停止 |
+| DELETE /translate/jobs/{id} | 删除已结束的任务及结果 |
+
+提交成功返回 HTTP 202 和包含 `id` 的 JSON。获得 ID 后即可断开。建议每 2 秒查询一次，直到 `status` 为 `completed`、`failed` 或 `cancelled`。其他状态包括 `queued`、`running`、`cancelling`。仅 completed 可以下载。无译文的单页返回原图。
+
+```bash
+base=http://127.0.0.1:8765/translate/jobs
+curl -f -F 'image=@page.png' "$base/single"
+curl -f -F 'archive=@chapter.cbz' "$base/batch"
+id=替换为整话任务ID
+curl -f "$base/$id"
+# 任务完成后下载
+curl -f "$base/$id/result" -o chapter.zip
+```
+
+`queue_position` 从 1 开始，仅计算异步队列，非排队任务为 0。`stage` 是当前阶段，`pages_completed` 和 `pages_total` 为已合成及总页数，`elapsed_seconds` 包含排队时间。最多同时接收 11 个未结束任务，满额返回 429。任务结束 60 分钟后自动清理，服务重启后记录及结果丢失。不存在或已过期返回 404。
