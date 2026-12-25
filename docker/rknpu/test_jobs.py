@@ -34,7 +34,7 @@ def local_client(app):
                 def call(method):
                     return lambda path, **kw: session.request(method, base + path, timeout=5, **kw)
 
-                yield SimpleNamespace(get=call("GET"), post=call("POST"), delete=call("DELETE"))
+                yield SimpleNamespace(get=call("GET"), post=call("POST"), patch=call("PATCH"), delete=call("DELETE"))
         finally:
             server.should_exit = True
             thread.join(5)
@@ -358,7 +358,9 @@ class JobTests(unittest.TestCase):
             self.assertIn("/suwayomi/openapi.json", ui.text)
             schema = client.get("/suwayomi/openapi.json").json()
             paths = schema["paths"]
-            self.assertEqual(sum(len(v) for v in paths.values()), 10)
+            self.assertEqual(sum(len(v) for v in paths.values()), 11)
+            self.assertIn("application/json", paths["/translate/jobs/{id}/priority"]["patch"]["requestBody"]["content"])
+            self.assertIn("priority", schema["components"]["schemas"]["TranslationJob"]["required"])
             self.assertNotIn("/unrelated", paths)
             self.assertNotIn("/translate", paths)
             self.assertIn("/unrelated", client.get("/openapi.json").json()["paths"])
@@ -372,6 +374,59 @@ class JobTests(unittest.TestCase):
             self.assertIn("image/png", result["content"])
             self.assertIn("202", paths["/translate/jobs/single"]["post"]["responses"])
             self.assertEqual(set(paths["/translate/jobs/{id}"]), {"get", "delete"})
+
+    def test_priority_contract_and_stable_order(self):
+        from manga_translator.rknpu.single import BoardPool
+        app = FastAPI()
+        barrier = Event()
+        order = []
+        image = io.BytesIO()
+        Image.new("RGB", (8, 8)).save(image, "PNG")
+        raw = image.getvalue()
+        root = "/translate/jobs"
+
+        def execute(job, *args):
+            order.append(job.id)
+            job.completed = len(job.sizes)
+            job.close()
+
+        with tempfile.TemporaryDirectory() as d, BoardPool() as pool, \
+                patch.object(jobs.settings, "read", return_value={}), \
+                patch.object(jobs.settings, "configured", return_value=True), \
+                patch.object(jobs.Job, "execute", execute):
+            pool.submit(barrier.wait, 8)
+            jobs.mount(app, SimpleNamespace(pool=pool), d)
+            with local_client(app) as client:
+                def submit(priority=None, batch=False):
+                    r = client.post(root + ("/batch" if batch else "/single"),
+                                    files={"images" if batch else "image": raw},
+                                    data={} if priority is None else {"priority": priority})
+                    self.assertEqual(r.status_code, 202, r.text)
+                    return r.json()
+
+                def change(job, value):
+                    return client.patch(root + "/" + job["id"] + "/priority", json={"priority": value})
+
+                try:
+                    a, b, c, d = submit(), submit(1, True), submit(0), submit(1)
+                    self.assertEqual((a["priority"], a["queue_position"], a["preempted"]), (3, 1, False))
+                    self.assertEqual(c["queue_position"], 1)
+                    self.assertEqual(change(a, 1).json()["queue_position"], 2)
+                    self.assertEqual(change(c, 3).json()["queue_position"], 4)
+                    for invalid in (-1, 4, 1.5, "0", True, None):
+                        self.assertEqual(change(b, invalid).status_code, 422)
+                    self.assertEqual(change({"id": "missing"}, 0).status_code, 404)
+                    for path, field in [("/single", "image"), ("/batch", "images")]:
+                        self.assertEqual(client.post(root + path, files={field: raw},
+                                                     data={"priority": 4}).status_code, 422)
+                    expected = [j["id"] for j in (a, b, d, c)]
+                    self.assertEqual([j["id"] for j in sorted(client.get(root).json(),
+                                                              key=lambda x: x["queue_position"])], expected)
+                finally:
+                    barrier.set()
+                pool.submit(lambda: None).result(5)
+                self.assertEqual(order, expected)
+                self.assertEqual(change(a, 0).status_code, 409)
 
     def test_lifecycle(self):
         data = io.BytesIO()

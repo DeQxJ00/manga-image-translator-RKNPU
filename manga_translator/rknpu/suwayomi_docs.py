@@ -23,17 +23,20 @@ OPS = {
     ("get", "/translate/jobs"): (MANAGE, "列出异步任务", "按提交时间倒序列出所有客户端的异步任务，不含同步接口和原版 Web 任务。"),
     ("get", "/translate/jobs/{id}"): (MANAGE, "查询进度", "建议每 2 秒查询一次。completed 可下载，failed 和 cancelled 已结束。"),
     ("get", "/translate/jobs/{id}/result"): (MANAGE, "下载结果", "单页返回译图或无译文时的原图，整话返回 ZIP。过期前可重复下载。"),
+    ("patch", "/translate/jobs/{id}/priority"): (MANAGE, "修改排队优先级", "仅 queued 任务可改。数字越小越优先，同级保留原始入队顺序。返回更新后的任务。"),
     ("post", "/translate/jobs/{id}/cancel"): (MANAGE, "取消任务", "排队任务直接取消，正在执行的任务在后续进度检查点停止。请轮询至 cancelled。"),
     ("delete", "/translate/jobs/{id}"): (MANAGE, "删除任务和结果", "仅可删除已结束的任务。删除后无法恢复。"),
 }
 JOB = {"type": "object", "required": ["id", "kind", "status", "stage", "pages_completed", "pages_total",
-                                      "queue_position", "elapsed_seconds"], "properties": {
+                                      "queue_position", "priority", "preempted", "elapsed_seconds"], "properties": {
     "id": {"type": "string", "example": "c452fb07eabb49fe99e87c4e27241e63"},
     "kind": {"type": "string", "enum": ["single", "batch"]},
     "status": {"type": "string", "enum": ["queued", "running", "cancelling", "completed", "failed", "cancelled"]},
     "stage": {"type": "string", "description": "当前处理阶段或任务状态。单页 waiting_render 表示译文已返回，等待合成。paused 表示在步骤间暂停，优先合成另一页。", "example": "queued"},
     "pages_completed": {"type": "integer", "description": "已合成页数", "example": 0},
     "pages_total": {"type": "integer", "description": "总页数", "example": 1},
+    "priority": {"type": "integer", "minimum": 0, "maximum": 3, "default": 3},
+    "preempted": {"type": "boolean", "description": "当前是否被高优先级任务暂停"},
     "queue_position": {"type": "integer", "description": "仅异步队列，从 1 开始，非排队时为 0", "example": 1},
     "elapsed_seconds": {"type": "number", "description": "从提交开始计时，含排队时间", "example": 0.01},
 }}
@@ -53,10 +56,12 @@ def document(schema, method, path, meta):
     op.update(tags=[group], summary=title, description=description)
     responses = op["responses"]
     errors = {}
-    if "requestBody" in op:
+    if "multipart/form-data" in op.get("requestBody", {}).get("content", {}):
         ref = op["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
         body = schema["components"]["schemas"][ref.split("/")[-1]]
         fields = body["properties"]
+        if "priority" in fields:
+            fields["priority"]["description"] = "0 当前阅读页，1 阅读预载，2 阅读触发整话补齐，3 手动或下载后翻译（默认）。同级按原始入队顺序启动。"
         if "images" in fields:
             # Swagger UI needs concrete file types to render optional multipart controls.
             for field in fields.values():
@@ -96,6 +101,9 @@ def document(schema, method, path, meta):
                 errors["409"] = "任务没有可下载的结果"
                 responses["200"] = binary(IMAGES + ZIP, "单页图片或整话 ZIP")
                 result = None
+            elif method == "patch":
+                errors["409"] = "只有排队中的任务可以修改优先级"
+                errors["422"] = "priority 必须是 0 至 3 的整数"
             elif method == "delete":
                 errors["409"] = "任务尚未结束"
                 result = {"type": "object", "properties": {"deleted": {"type": "boolean", "example": True}}}

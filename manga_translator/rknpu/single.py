@@ -1,13 +1,26 @@
-"""Overlap only adjacent Suwayomi single pages on the serial board queue."""
+"""Serialize board work. Only compatible single pages can overlap remote I/O."""
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from threading import Condition
 
 
-class BoardPool(ThreadPoolExecutor):
-    """Every ordinary submission closes the current run of single pages."""
+@dataclass
+class Work:
+    future: Future
+    fn: object
+    args: tuple
+    version: int | None  # None reserves the whole board, including HTTP waits.
+    priority: int = 3
 
+
+# A selector returns None for a cancelled/empty slot, or BLOCKED when it
+# must wait for the previous page. Selection and starting a job share one lock.
+BLOCKED = object()
+
+
+class BoardPool(ThreadPoolExecutor):
     def __init__(self):
         super().__init__(max_workers=1, thread_name_prefix="rockchip")
         self.changed = Condition()
@@ -18,92 +31,109 @@ class BoardPool(ThreadPoolExecutor):
             self.tail = None
             return super().submit(fn, *args, **kwargs)
 
+    def enqueue(self, select):
+        with self.changed:
+            if self.tail is None:
+                group = PageGroup(self.changed)
+                super().submit(group.drain, self)
+                self.tail = group
+            self.tail.pending.append(select)
+            self.changed.notify_all()
+
     def single(self, version, fn, *args):
         future = Future()
-        with self.changed:
-            if self.tail is None or self.tail.version != version:
-                group = _Group(self, version)
-                super().submit(group.drain)
-                self.tail = group
-            self.tail.pending.append((future, fn, args))
-            self.changed.notify_all()
+
+        def select(active_version):
+            if active_version is not None and version != active_version:
+                return BLOCKED
+            if future.set_running_or_notify_cancel():
+                return Work(future, fn, args, version)
+
+        self.enqueue(select)
         return future
 
 
-class _Group:
-    """Reserve the board until this contiguous run drains. Only HTTP may overlap."""
+class PageGroup:
+    """One board owner, at most two in-flight pages. All transitions hold changed."""
 
-    def __init__(self, pool, version):
-        self.pool = pool
-        self.version = version
+    def __init__(self, changed):
+        self.changed = changed
         self.pending = deque()
         self.active = 0
+        self.version = None
         self.owner = None
-        self.ready = deque()
+        self.ready = []
         self.paused = False
 
-    def drain(self):
-        with ThreadPoolExecutor(2, thread_name_prefix="single") as workers:
-            with self.pool.changed:
+    def drain(self, pool=None):
+        with ThreadPoolExecutor(2, thread_name_prefix="page") as workers:
+            with self.changed:
                 while True:
                     if not self.pending and not self.active:
-                        if self.pool.tail is self:
-                            self.pool.tail = None
+                        if pool is not None and pool.tail is self:
+                            pool.tail = None
                         return
                     if (self.pending and self.active < 2 and self.owner is None
                             and not self.ready and not self.paused):
-                        future, fn, args = self.pending.popleft()
-                        if not future.set_running_or_notify_cancel():
+                        work = self.pending[0](self.version if self.active else None)
+                        if work is BLOCKED:
+                            self.changed.wait()
                             continue
+                        self.pending.popleft()
+                        if work is None:
+                            continue
+                        self.version = work.version
                         self.active += 1
-                        self.owner = _Turn(self)
-                        workers.submit(self.execute, self.owner, future, fn, args)
+                        self.owner = _Turn(self, work.priority)
+                        workers.submit(self.execute, self.owner, work)
                     else:
-                        self.pool.changed.wait()
+                        self.changed.wait()
 
-    def execute(self, turn, future, fn, args):
+    def execute(self, turn, work):
         try:
-            future.set_result(fn(turn, *args))
+            work.future.set_result(work.fn(turn, *work.args))
         except BaseException as exc:
-            future.set_exception(exc)
+            work.future.set_exception(exc)
         finally:
-            with self.pool.changed:
+            with self.changed:
                 self.owner = None
                 self.active -= 1
-                self.pool.changed.notify_all()
+                self.changed.notify_all()
 
 
 class _Turn:
-    def __init__(self, group):
+    def __init__(self, group, priority):
         self.group = group
+        self.priority = priority
         self.stage = None
 
     @contextmanager
     def translating(self):
         group = self.group
-        with group.pool.changed:
+        with group.changed:
             group.owner = None
-            group.pool.changed.notify_all()
+            group.changed.notify_all()
         try:
             yield
         finally:
-            with group.pool.changed:
+            with group.changed:
                 group.ready.append(self)
+                group.ready.sort(key=lambda turn: turn.priority)
                 if self.stage and group.owner is not None:
                     self.stage("waiting_render")
-                group.pool.changed.wait_for(lambda: group.owner is None and group.ready[0] is self)
-                group.ready.popleft()
+                group.changed.wait_for(lambda: group.owner is None and group.ready[0] is self)
+                group.ready.pop(0)
                 group.owner = self
 
     def checkpoint(self):
         group = self.group
-        with group.pool.changed:
-            if group.ready:
+        with group.changed:
+            if group.ready and group.ready[0].priority <= self.priority:
                 if self.stage:
                     self.stage("paused")
                 group.paused = True
                 group.owner = None
-                group.pool.changed.notify_all()
-                group.pool.changed.wait_for(lambda: group.owner is None and not group.ready)
+                group.changed.notify_all()
+                group.changed.wait_for(lambda: group.owner is None and not group.ready)
                 group.paused = False
                 group.owner = self

@@ -11,11 +11,19 @@ from concurrent.futures import CancelledError
 from fastapi import Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
 from . import chapter, settings
 from .suwayomi import Profile, png
 from .web import validate
+from .scheduler import Scheduler
+
+
+class PriorityUpdate(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    priority: int = Field(ge=0, le=3)
+
 
 
 class Job:
@@ -26,6 +34,7 @@ class Job:
         self.done = None
         self.status = self.stage = "queued"
         self.completed = 0
+        self.priority = 3
         self.stop = threading.Event()
         self.output = None
         self.preview = None
@@ -89,7 +98,6 @@ class Job:
         return cache
 
     def execute(self, executor, data, profile, workdir):
-        self.status = "running"
         self.update("loading")
         pages = [self.source.read(n) for n in self.sizes]
         self.source.close()
@@ -134,6 +142,7 @@ class Job:
 
 def mount(app, executor, workdir):
     records = {}
+    queue = Scheduler(executor, workdir)
     slots = asyncio.Semaphore(11)
 
     def find(id):
@@ -142,16 +151,13 @@ def mount(app, executor, workdir):
         return records[id]
 
     def describe(job):
-        position = 0
-        if job.status == "queued":
-            for item in records.values():
-                position += int(item.status == "queued")
-                if item is job:
-                    break
-        return dict(id=job.id, kind=job.kind, status=job.status, stage=job.stage,
-                    pages_completed=job.completed, pages_total=len(job.sizes),
-                    queue_position=position,
-                    elapsed_seconds=round((job.done or time.monotonic()) - job.created, 2))
+        with queue.changed:
+            position = queue.ordered().index(job) + 1 if job in queue.pending else 0
+            return dict(id=job.id, kind=job.kind, status=job.status, stage=job.stage,
+                        pages_completed=job.completed, pages_total=len(job.sizes),
+                        priority=job.priority, preempted=job.status == "paused",
+                        queue_position=position,
+                        elapsed_seconds=round((job.done or time.monotonic()) - job.created, 2))
 
     def discard(id):
         job = records.pop(id, None)
@@ -175,7 +181,7 @@ def mount(app, executor, workdir):
         job.done = time.monotonic()
         asyncio.get_running_loop().call_later(3600, discard, job.id)
 
-    async def submit(kind, files, archive=None, limit=None):
+    async def submit(kind, files, priority, archive=None, limit=None):
         if slots.locked():
             raise HTTPException(429, "异步任务队列已满")
         await slots.acquire()
@@ -201,14 +207,9 @@ def mount(app, executor, workdir):
             job = await asyncio.to_thread(prepare)
             job.version = data.get("version", 0)
             job.limit = profile.batch_limit
-            job.next_batch = lambda: next((j for j in records.copy().values()
-                                           if j.status == "queued" and j is not job), None)
+            job.priority = priority
             loop = asyncio.get_running_loop()
-            if kind == "single" and profile.translator in settings.CHAT and hasattr(executor, "submit_single"):
-                job.future = executor.submit_single(
-                    data, job.execute, data, profile, workdir, stage=lambda value: setattr(job, "stage", value))
-            else:
-                job.future = executor.pool.submit(job.execute, executor, data, profile, workdir)
+            queue.submit(job, data, profile)
         except BaseException:
             slots.release()
             if job:
@@ -219,15 +220,15 @@ def mount(app, executor, workdir):
         return describe(job)
 
     @app.post("/translate/jobs/single", status_code=202)
-    async def single(image: UploadFile):
-        return await submit("single", [image])
+    async def single(image: UploadFile, priority: int = Form(3, ge=0, le=3)):
+        return await submit("single", [image], priority)
 
     @app.post("/translate/jobs/batch", status_code=202)
     async def batch(images: list[UploadFile] | None = None, archive: UploadFile | None = None,
-                    batch_limit: int | None = Form(None, ge=1)):
+                    batch_limit: int | None = Form(None, ge=1), priority: int = Form(3, ge=0, le=3)):
         if bool(images) == bool(archive):
             raise HTTPException(422, "请选择 images 或 archive 其中一种")
-        return await submit("batch", images, archive, batch_limit)
+        return await submit("batch", images, priority, archive, batch_limit)
 
     @app.get("/translate/jobs")
     async def listing():
@@ -237,14 +238,17 @@ def mount(app, executor, workdir):
     async def detail(id: str):
         return describe(find(id))
 
+    @app.patch("/translate/jobs/{id}/priority")
+    async def change_priority(id: str, body: PriorityUpdate):
+        job = find(id)
+        with queue.changed:
+            queue.reprioritize(job, body.priority)
+            return describe(job)
+
     @app.post("/translate/jobs/{id}/cancel")
     async def cancel(id: str):
         job = find(id)
-        if job.future is None or job.future.done():
-            raise HTTPException(409, "任务已经结束")
-        job.stop.set()
-        job.status = "cancelling"
-        job.future.cancel()
+        queue.cancel(job)
         return describe(job)
 
     @app.delete("/translate/jobs/{id}")

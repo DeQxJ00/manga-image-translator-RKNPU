@@ -44,9 +44,9 @@ class BoardExecutor:
             self.engine = BoardTranslator({"kernel_size": 3})
 
     def submit_single(self, data, fn, *args, stage=None):
-        return self.pool.single(data["version"], self._single, data, fn, args, stage)
+        return self.pool.single(data["version"], self.isolated, data, fn, args, stage)
 
-    def _single(self, turn, data, fn, args, stage):
+    def isolated(self, turn, data, fn, args, stage=None):
         from ..translators import request_cache
         self.ensure_engine()
         # Keep model registries shared, but never share per-image history, hooks,
