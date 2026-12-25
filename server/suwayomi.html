@@ -42,6 +42,7 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[ty
 <div class="endpoint"><b>POST</b><input readonly id="chapter" aria-label="整话翻译地址"><button type="button" data-copy="chapter">复制</button></div>
 <div class="grid"><label>每次合并翻译的页数上限（默认 18 页）<input id="batch_limit" type="number" required min="1" max="100"></label></div>
 <p id="batchExample"></p>
+<small>等待翻译时，可提前放大、检测和识别下一组。译文返回后，三核模式在下一处理步骤前切回，逐页模式在当前页预处理结束后切回，优先修复和排版。异步整话也支持预处理下一个已排队且设置兼容的整话任务。每次只提交一组文字，不合并不同任务。</small>
 <label><input type="checkbox" id="page_parallel"> 三核心整页并行</label>
 <small>开启后，三个 NPU 核心各自处理不同页面，优先于单模型核心设置。以首组为例，核心 0 处理第 1、4、7 页，核心 1 处理第 2、5、8 页，核心 2 处理第 3、6、9 页。每组仍合并翻译，按原页序输出。</small>
 <small>适用组合为 Default 1536、48px CTC、Default (AOT)，翻译前放大关闭或使用 waifu2x。首次加载时首组至少 3 页，容器内存至少 7 GiB。模型空闲 60 秒后释放，期间可复用，遇到不兼容的任务会提前释放。</small>
