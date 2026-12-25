@@ -182,6 +182,70 @@ class ChapterTests(unittest.TestCase):
             self.assertEqual(z.namelist(), ["0001.png", "0002.png", "0003.png"])
 
 
+class CTCWidthTests(unittest.TestCase):
+    def test_ctc_mixed_and_boundary(self):
+        from manga_translator.rknpu.ocr import ctc_batches, WIDTHS, CTC_WIDE
+        widths = [1017, 120, 1018, 2948, 3962, 3963, 3500, 3400, 32]
+        for profiles in (WIDTHS["ctc"], WIDTHS["ctc"] + CTC_WIDE):
+            groups = list(ctc_batches(range(len(widths)), widths, 16, profiles))
+            self.assertEqual(groups, [[0, 1], [2], [3], [4], [5], [6], [7], [8]])
+        normal = list(ctc_batches(range(17), [200] * 17, 16, WIDTHS["ctc"]))
+        self.assertEqual([len(g) for g in normal], [16, 1])
+
+    def test_ctc_optional_widths_and_missing_tail(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import torch
+        from manga_translator.rknpu import ocr
+        with TemporaryDirectory() as tmp, patch.object(ocr, "models", return_value=Path(tmp)):
+            for width in (384, 1152, 4096):
+                Path(tmp, f"ctc_{width}x48.rknn").touch()
+            self.assertEqual(ocr.ctc_profiles(), (384, 1152, 4096))
+            stats = ocr.FallbackStats()
+            token = ocr.fallback_stats.set(stats)
+            try:
+                model = ocr.Backbone(torch.nn.Identity(), "ctc")
+                for width in (3083, 4097):
+                    x = torch.zeros(1, 3, 48, width)
+                    self.assertIs(model(x), x)
+                self.assertEqual((stats.calls, stats.lines), (2, 2))
+            finally:
+                ocr.fallback_stats.reset(token)
+
+    def test_ctc_suffix_preserves_feature_alignment(self):
+        import torch
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from manga_translator.rknpu import ocr
+
+        class Shape(torch.nn.Module):
+            def forward(self, x):
+                return x[:, :1, :1, :x.size(3) // 4 - 1]
+
+        class FakeSession:
+            def __init__(self, name, shape, core=None):
+                self.width = shape[1]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+            def run(self, image):
+                self.input = image
+                return [np.full(self.width // 4 - 1, self.width, np.float32)]
+
+        with TemporaryDirectory() as tmp, patch.object(ocr, "models", return_value=Path(tmp)), \
+                patch.object(ocr, "Session", FakeSession):
+            for w in (4096, 643):
+                Path(tmp, f"ctc_{w}x48.rknn").touch()
+            features = ocr.Backbone(Shape(), "ctc")(torch.zeros(1, 3, 48, 3083))
+            self.assertEqual(features.shape, (1, 1, 1, 769))
+            self.assertTrue(torch.all(features[..., :-80] == 4096))
+            self.assertTrue(torch.all(features[..., -80:] == 643))
+
+
 class BackendTest(unittest.TestCase):
     def test_settings_secrets_and_proxy(self):
         from tempfile import TemporaryDirectory

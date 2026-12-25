@@ -67,6 +67,14 @@ Docker 将整个模型目录只读挂载到 `/app/models`。不设置变量时�
 | rknpu/ocr32kv.rknn、ocr32d0.rknn 至 ocr32d2.rknn | 成套可选。32px 加速解码 |
 | ocr/ocr-ctc.ckpt、alphabet-all-v5.txt | 48px_ctc 字典与解码权重 |
 | rknpu/ctc_384x48.rknn、ctc_640x48.rknn、ctc_768x48.rknn、ctc_1152x48.rknn | 48px_ctc 图像特征 |
+| rknpu/ctc_1536x48.rknn、ctc_2048x48.rknn、ctc_2560x48.rknn、ctc_3072x48.rknn、ctc_4096x48.rknn | 可选的 CTC 长行特征模型 |
+| rknpu/ctc_641x48.rknn、ctc_642x48.rknn、ctc_643x48.rknn | 配合原有 640 档，校正超宽文字行右端的卷积特征 |
+
+### CTC 长文字行
+
+将上述 8 个扩展文件放入 `$MODEL_DIR/rknpu/`，保留原有四档、字典和解码权重。使用支持扩展档位的版本，选择 48px CTC 即可。模型不随镜像发布。扩展包如附有校验清单，可在模型根目录执行 `sha256sum -c SHA256SUMS-ctc-wide`。
+
+宽度按文字框矫正到 48 像素高并补边后的张量计算，与原始页面宽度无关。普通行沿用原有分批方式。超过 1152 的行单独识别，选取能容纳它的最小可用档位。若需要额外补边，使用 640 至 643 档之一重新提取右端特征，匹配两次下采样的边界位置。超过最大可用宽度或缺少所需校正档时，仅这一行回退 CPU，不裁掉文字。整话任务结束时，可在容器日志中查找 `Chapter OCR backbone CPU fallback`，查看回退调用数、行数和耗时之和。并行调用的累计耗时可能超过实际经过时间。
 
 未提供 kv 文件时，OCR32 与 OCR48 仅用 NPU 提取图像特征。宽度超过最大规格时会记录警告并回退到原 CPU 特征网络，不截断文字。CTC 暂保留 CPU 识别头与颜色预测。CPU 也负责几何校正、动态注意力、束搜索和结果整理。每个进程串行处理图片。
 

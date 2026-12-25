@@ -384,6 +384,7 @@ async def finish_serial(engine, profile, result, group, cache, translations):
 
 
 def run(executor, pages, data, profile, workdir):
+    from .ocr import FallbackStats, fallback_stats
     sizes = []
     for raw in pages:
         validate(raw, chapter=True)
@@ -393,6 +394,8 @@ def run(executor, pages, data, profile, workdir):
     executor.engine._is_streaming_mode = False
     output = tempfile.TemporaryFile(dir=workdir)
     token = settings.current.set(data)
+    stats = FallbackStats()
+    stats_token = fallback_stats.set(stats)
     try:
         lanes = executor.residents
         with lanes.task():
@@ -417,7 +420,10 @@ def run(executor, pages, data, profile, workdir):
         output.close()
         raise
     finally:
+        fallback_stats.reset(stats_token)
         settings.current.reset(token)
+        LOG.info("Chapter OCR backbone CPU fallback: calls=%d lines=%d seconds=%.3f",
+                 stats.calls, stats.lines, stats.seconds)
 
 
 def mount(app, executor, workdir):

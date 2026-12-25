@@ -2,6 +2,9 @@
 import copy
 import logging
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from threading import Lock
+from time import perf_counter
 
 import numpy as np
 import torch
@@ -11,7 +14,48 @@ from .runtime import Session, models, distribute
 
 WIDTHS = {"ocr32": (256, 512, 768), "ocr48": (256, 512, 1024),
           "ctc": (384, 640, 768, 1152)}
+CTC_WIDE = (1536, 2048, 2560, 3072, 4096)
 LOG = logging.getLogger(__name__)
+fallback_stats = ContextVar("ocr_fallback_stats", default=None)
+
+
+class FallbackStats:
+    def __init__(self):
+        self.lock = Lock()
+        self.calls = self.lines = 0
+        self.seconds = 0.
+
+    def add(self, lines, elapsed):
+        with self.lock:
+            self.calls += 1
+            self.lines += lines
+            self.seconds += elapsed
+
+
+def ctc_profiles():
+    root = models()
+    return tuple(w for w in WIDTHS["ctc"] + CTC_WIDE if (root / f"ctc_{w}x48.rknn").is_file())
+
+
+def ctc_batches(indices, widths, limit, profiles):
+    """Preserve ordinary CTC batches; isolate wide and unsupported lines."""
+    batch = []
+    previous = None
+    for index in indices:
+        padded = widths[index] + 135  # Same 7 + 128 pixels as the upstream CTC input.
+        target = next((w for w in profiles if w >= padded), None)
+        # The decoder attends to padding. Keep the original narrow batches intact.
+        if target is not None and target <= 1152:
+            target = 1152
+        # Limit attention/logit memory. Each long line keeps its own right edge.
+        capacity = limit if target == 1152 else 1
+        if batch and (previous != target or len(batch) >= capacity):
+            yield batch
+            batch = []
+        batch.append(index)
+        previous = target
+    if batch:
+        yield batch
 
 
 class Backbone(nn.Module):
@@ -21,16 +65,31 @@ class Backbone(nn.Module):
         self.name = name
         self.shape_model = copy.deepcopy(original).to("meta")
 
+    def ctc_batches(self, indices, widths, limit):
+        return ctc_batches(indices, widths, limit, ctc_profiles())
+
     def forward(self, x):
         batch, channels, h, w = x.shape
-        target = next((width for width in WIDTHS[self.name] if width >= w), None)
+        profiles = ctc_profiles() if self.name == "ctc" else WIDTHS[self.name]
+        target = next((width for width in profiles if width >= w), None)
+        edge = None
+        if self.name == "ctc" and w > 1152 and target is not None and target != w:
+            # Two stride-2 pools require matching the original width modulo four.
+            # An exact suffix restores the CNN boundary lost to right padding.
+            edge = 640 + w % 4
+            if not (models() / f"ctc_{edge}x48.rknn").is_file():
+                target = None
         if target is None:
-            LOG.warning("%s: width %d exceeds compiled profiles, using CPU", self.name, w)
-            from time import perf_counter
+            LOG.warning("%s: no compatible profile for width %d, using CPU", self.name, w)
             from .report import record
             start = perf_counter()
             result = self.original(x)
-            record(self.name + " backbone fallback", "CPU", perf_counter() - start)
+            elapsed = perf_counter() - start
+            record(self.name + " backbone fallback", "CPU", elapsed)
+            stats = fallback_stats.get()
+            if stats is not None:
+                stats.add(batch, elapsed)
+            LOG.info("%s CPU fallback: width=%d lines=%d seconds=%.3f", self.name, w, batch, elapsed)
             return result
         name = self.name if target == 256 else f"{self.name}_{target}x{h}"
         # Trim features to the original CNN length. The three networks have
@@ -44,6 +103,15 @@ class Backbone(nn.Module):
             with Session(name, (h, target, channels), core=core) as model:
                 for index in indices:
                     outputs[index] = model.run(inputs[index])[0]
+            if edge:
+                # Replace 80 feature columns (320 input pixels); the first 320+
+                # pixels in the suffix provide context for the convolution stack.
+                with Session(f"ctc_{edge}x48", (h, edge, channels), core=core) as tail:
+                    for index in indices:
+                        suffix = np.ascontiguousarray(inputs[index, :, w-edge:w, :])
+                        right = tail.run(suffix)[0].reshape(shape[1], -1)
+                        full = outputs[index].reshape(shape[1], -1)
+                        full[:, shape[-1]-80:shape[-1]] = right[:, -80:]
 
         distribute(name, list(range(len(inputs))), worker)
         features = np.stack(outputs)
