@@ -302,6 +302,34 @@ class SingleSchedulingTests(unittest.TestCase):
         self.assertEqual(events, ["first starts", "second starts", "first renders",
                                   "second resumes", "third starts"])
 
+    def test_reading_reply_preempts_preload_without_losing_stage(self):
+        from concurrent.futures import Future
+        from manga_translator.rknpu.single import BoardPool, Work
+        preparing, ready = Event(), Event()
+        job = jobs.Job("single", [b"page"], None)
+        self.addCleanup(job.close)
+        job.status, job.stage = "running", "ocr"
+
+        def reading(turn):
+            turn.stage = lambda stage: ready.set() if stage == "waiting_render" else None
+            with turn.translating():
+                self.assertTrue(preparing.wait(3))
+            self.assertEqual((job.status, job.stage), ("paused", "ocr"))
+
+        def preload(turn):
+            turn.preempt = job.set_preempted
+            preparing.set()
+            self.assertTrue(ready.wait(3))
+            turn.checkpoint()
+            self.assertEqual((job.status, job.stage), ("running", "ocr"))
+
+        with BoardPool() as pool:
+            a, b = Future(), Future()
+            pool.enqueue(lambda version: Work(a, reading, (), 1, 0))
+            pool.enqueue(lambda version: Work(b, preload, (), 1, 1))
+            a.result(5)
+            b.result(5)
+
     def test_lower_priority_reply_waits_for_active_reading_page(self):
         from concurrent.futures import Future
         from manga_translator.rknpu.single import BoardPool, Work

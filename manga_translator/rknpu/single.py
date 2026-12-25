@@ -105,7 +105,7 @@ class _Turn:
     def __init__(self, group, priority):
         self.group = group
         self.priority = priority
-        self.stage = None
+        self.stage = self.preempt = None
 
     @contextmanager
     def translating(self):
@@ -129,7 +129,12 @@ class _Turn:
         group = self.group
         with group.changed:
             if group.ready and group.ready[0].priority <= self.priority:
-                if self.stage:
+                # Preserve the stage on priority preemption. Equal-priority
+                # pages retain the existing short handoff indication.
+                preempt = self.preempt if group.ready[0].priority < self.priority else None
+                if preempt:
+                    preempt(True)
+                elif self.stage:
                     self.stage("paused")
                 group.paused = True
                 group.owner = None
@@ -137,3 +142,5 @@ class _Turn:
                 group.changed.wait_for(lambda: group.owner is None and not group.ready)
                 group.paused = False
                 group.owner = self
+                if preempt:
+                    preempt(False)

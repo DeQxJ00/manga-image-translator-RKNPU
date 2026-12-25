@@ -71,6 +71,7 @@ class Scheduler:
     def execute(self, turn, job, data, profile, overlap, parent):
         args = (data, profile, self.workdir)
         if overlap:
+            turn.preempt = job.set_preempted
             return self.executor.isolated(turn, data, job.execute, args,
                                           lambda value: setattr(job, "stage", value))
         if parent is not None and hasattr(self.executor, "isolated"):
@@ -88,7 +89,7 @@ class Scheduler:
             # start a third one when two nested chapters are awaiting replies.
             if self.http_in_flight() + job.translating >= 2:
                 return
-            job.status = "paused"
+            job.set_preempted(True)
             self.paused.append(job)
 
         urgent = PageGroup(self.changed)
@@ -115,8 +116,7 @@ class Scheduler:
         finally:
             with self.changed:
                 self.paused.pop()
-                if not job.stop.is_set():
-                    job.status = "running"
+                job.set_preempted(False)
 
     def http_in_flight(self):
         return sum(job.translating for job in self.paused)

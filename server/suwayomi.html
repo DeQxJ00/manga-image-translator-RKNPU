@@ -23,10 +23,10 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[ty
 <form id="form" hidden>
 <section><div class="row"><h2 class="push">连接地址</h2><select id="address" aria-label="访问方式"><option value="container">同机 Docker 容器</option><option value="dns">自定义网络 · 容器名</option><option value="local">当前浏览器</option></select></div>
 <p id="hint"></p><small>建议先配置阅读时转换（serveConversions）。下载时转换（downloadConversions）会把结果写入下载目录。建议连接超时 PT10S，调用超时 PT5M，SD 50 步可适当延长。</small></section>
-<p>需要后台处理时，在<a href="/settings/jobs">异步任务</a>提交单页或整话，查询进度并下载结果。客户端分别使用 <code>/translate/jobs/single</code> 和 <code>/translate/jobs/batch</code>。</p>
+<p>需要后台处理时，在<a href="/settings/jobs">异步任务</a>提交单页或整话，查询进度并下载结果。客户端分别使用 <code>/translate/jobs/single</code> 和 <code>/translate/jobs/batch</code>。两者可选 <code>priority</code>，0 当前阅读、1 预载、2 整话补齐、3 手动或下载后翻译（默认）。排队时可以调整，同级按首次入队顺序启动。</p>
 <section><h2>漫画翻译　<code>/translate/single</code></h2>
 <p>可选放大 → 文字检测 → OCR → 合并 → 翻译 → 蒙版 → 修复 → 排版</p>
-<small>使用 OpenAI 兼容服务时，连续提交的同步和异步单页可在等待译文时提前处理下一张，最多两张同时在途。每张独立翻译、独立返回。遇到整话任务时按队列顺序处理。</small>
+<small>使用 OpenAI 兼容服务时，连续提交的同步和异步单页可在等待译文时提前处理下一张，最多两张同时在途。每张独立翻译、独立返回。高优先级异步任务可在安全边界暂停低优先级异步整话，完成后自动恢复。</small>
 <div class="endpoint"><b>POST</b><input readonly id="translate" aria-label="翻译地址"><button type="button" data-copy="translate">复制</button></div>
 <div class="grid" id="translation"></div><div id="preConditions" hidden>
 <h3>翻译前放大条件</h3><div class="grid" id="preLimits"></div>
@@ -43,7 +43,7 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[ty
 <div class="endpoint"><b>POST</b><input readonly id="chapter" aria-label="整话翻译地址"><button type="button" data-copy="chapter">复制</button></div>
 <div class="grid"><label>每次合并翻译的页数上限（默认 18 页）<input id="batch_limit" type="number" required min="1" max="100"></label></div>
 <p id="batchExample"></p>
-<small>等待翻译时，可提前放大、检测和识别下一组。译文返回后，三核模式在下一处理步骤前切回，逐页模式在当前页预处理结束后切回，优先修复和排版。异步整话也支持预处理下一个已排队且设置兼容的整话任务。每次只提交一组文字，不合并不同任务。</small>
+<small>等待翻译时，可提前放大、检测和识别下一组。译文返回后，三核模式在下一处理步骤前切回，逐页模式在当前页预处理结束后切回，优先修复和排版。异步整话也支持预处理下一个同级且设置兼容的排队整话任务。每次只提交一组文字，不合并不同任务。</small>
 <label><input type="checkbox" id="page_parallel"> 三核心整页并行</label>
 <small>开启后，三个 NPU 核心各自处理不同页面，优先于单模型核心设置。以首组为例，核心 0 处理第 1、4、7 页，核心 1 处理第 2、5、8 页，核心 2 处理第 3、6、9 页。每组仍合并翻译，按原页序输出。</small>
 <small>适用组合为 Default 1536、48px CTC、Default (AOT)，翻译前放大关闭或使用 waifu2x。首次加载时首组至少 3 页，容器内存至少 7 GiB。模型空闲 60 秒后释放，期间可复用，遇到不兼容的任务会提前释放。</small>

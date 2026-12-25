@@ -52,6 +52,11 @@ class Job:
     def translating(self):
         return self.remote is not None and not self.remote.done()
 
+    def set_preempted(self, paused):
+        # Called under the scheduler lock. Cancellation wins over resumption.
+        if not self.stop.is_set():
+            self.status = "paused" if paused else "running"
+
     def update(self, stage, completed=None):
         if self.stop.is_set():
             raise CancelledError()

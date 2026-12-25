@@ -24,7 +24,7 @@ OPS = {
     ("post", "/translate/jobs/batch"): (ASYNC, "提交整话翻译", BATCH + PRIORITY +
                                     " 逐页处理每页检查，三核并行每轮最多 3 页后检查。暂停保留进度并自动恢复。"),
     ("get", "/translate/jobs"): (MANAGE, "列出异步任务", "按提交时间倒序列出所有客户端的异步任务，不含同步接口和原版 Web 任务。"),
-    ("get", "/translate/jobs/{id}"): (MANAGE, "查询进度", "建议每 2 秒查询一次。paused 表示整话让出设备，保留 stage 和页数，继续轮询相同 id。completed 可下载，failed 和 cancelled 已结束。"),
+    ("get", "/translate/jobs/{id}"): (MANAGE, "查询进度", "建议每 2 秒查询一次。paused 表示任务让出设备，保留 stage 和页数，继续轮询相同 id。completed 可下载，failed 和 cancelled 已结束。"),
     ("get", "/translate/jobs/{id}/result"): (MANAGE, "下载结果", "单页返回译图或无译文时的原图，整话返回 ZIP。过期前可重复下载。"),
     ("patch", "/translate/jobs/{id}/priority"): (MANAGE, "修改排队优先级", "仅 queued 任务可改。数字越小越优先，同级保留原始入队顺序。返回更新后的任务。"),
     ("post", "/translate/jobs/{id}/cancel"): (MANAGE, "取消任务", "排队任务直接取消，正在执行的任务在后续进度检查点停止。请轮询至 cancelled。"),
@@ -35,7 +35,7 @@ JOB = {"type": "object", "required": ["id", "kind", "status", "stage", "pages_co
     "id": {"type": "string", "example": "c452fb07eabb49fe99e87c4e27241e63"},
     "kind": {"type": "string", "enum": ["single", "batch"]},
     "status": {"type": "string", "enum": ["queued", "running", "paused", "cancelling", "completed", "failed", "cancelled"]},
-    "stage": {"type": "string", "description": "当前处理阶段或任务状态。单页 waiting_render 表示译文已返回，等待合成。单页 stage=paused 表示在步骤间让出设备，status 仍为 running。整话 status=paused 时保留原阶段。", "example": "queued"},
+    "stage": {"type": "string", "description": "当前处理阶段或任务状态。单页 waiting_render 表示译文已返回，等待合成。单页同级交接时 stage=paused，status 仍为 running。被高优先级任务抢占时 status=paused，保留原阶段。", "example": "queued"},
     "pages_completed": {"type": "integer", "description": "已合成页数", "example": 0},
     "pages_total": {"type": "integer", "description": "总页数", "example": 1},
     "priority": {"type": "integer", "minimum": 0, "maximum": 3, "default": 3},
