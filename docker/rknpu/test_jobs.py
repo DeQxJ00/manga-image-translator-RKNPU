@@ -167,6 +167,49 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(sorted(i for k, i in self.events if k == "prepare"), list(range(1, 7)))
         self.assertEqual([i for k, i in self.events if k == "finish"], list(range(1, 7)))
 
+    def test_priority_during_remote_wait_keeps_response_and_page_order(self):
+        from manga_translator.rknpu.single import BoardPool
+        from manga_translator.rknpu.scheduler import Scheduler
+        from manga_translator.rknpu.jobs import Job
+        from unittest.mock import AsyncMock
+        import asyncio
+        chapter = self.chapter
+        network, served = Event(), Event()
+        self.profile.batch_limit = 6
+
+        async def translate(profile, source):
+            network.set()
+            self.assertTrue(served.wait(5))
+            return {k: "T" + v for k, v in source.items()}
+
+        def handle(*args):
+            self.assertEqual((parent.status, parent.stage), ("paused", "translating"))
+            self.assertTrue(parent.translating)
+            served.set()
+
+        with BoardPool() as pool, patch.object(chapter, "translate_once", AsyncMock(side_effect=translate)) as api:
+            queue = Scheduler(SimpleNamespace(pool=pool), self.workdir)
+            parent = Job("batch", self.pages, self.workdir)
+            page = Job("single", self.pages[:1], self.workdir)
+            self.addCleanup(parent.close)
+            self.addCleanup(page.close)
+            parent.scheduler, parent.next_batch, parent.status = queue, queue.next_job, "running"
+            page.priority, page.execute = 0, handle
+
+            def run():
+                chapter.active_batch.set(parent)
+                chapter.progress.set(parent.update)
+                return asyncio.run(chapter.process(self, self.pages, self.profile, self.workdir, io.BytesIO()))
+
+            future = pool.submit(run)
+            self.assertTrue(network.wait(4))
+            queue.submit(page, {}, self.profile)
+            self.assertEqual(future.result(7), (6, 1))
+            page.future.result(1)
+            api.assert_awaited_once()
+            self.assertEqual([i for k, i in self.events if k == "finish"], list(range(1, 7)))
+            self.assertEqual((parent.status, parent.completed), ("running", 6))
+
     def test_cancel_active_translation_drains_network(self):
         import asyncio
         from concurrent.futures import CancelledError
@@ -258,6 +301,45 @@ class SingleSchedulingTests(unittest.TestCase):
                 future.result(5)
         self.assertEqual(events, ["first starts", "second starts", "first renders",
                                   "second resumes", "third starts"])
+
+    def test_lower_priority_reply_waits_for_active_reading_page(self):
+        from concurrent.futures import Future
+        from manga_translator.rknpu.single import BoardPool, Work
+        preparing, ready = Event(), Event()
+        events = []
+
+        def preload(turn):
+            turn.stage = lambda stage: ready.set() if stage == "waiting_render" else None
+            with turn.translating():
+                self.assertTrue(preparing.wait(3))
+            events.append("preload renders")
+
+        def reading(turn):
+            preparing.set()
+            self.assertTrue(ready.wait(3))
+            turn.checkpoint()
+            events.append("reading keeps board")
+
+        with BoardPool() as pool:
+            a, b = Future(), Future()
+            pool.enqueue(lambda version: Work(a, preload, (), 1, 1))
+            pool.enqueue(lambda version: Work(b, reading, (), 1, 0))
+            a.result(5)
+            b.result(5)
+        self.assertEqual(events, ["reading keeps board", "preload renders"])
+
+    def test_resume_without_resident_memory_processes_every_page(self):
+        from manga_translator.rknpu.resident import Residents
+        from manga_translator.rknpu.runtime import page_core
+        lanes, seen = Residents(None), []
+
+        async def process(page):
+            seen.append((page, page_core.get()))
+
+        with patch.object(lanes, "warm", side_effect=RuntimeError("no DMA memory")):
+            lanes.resume(False)
+        lanes.dispatch([4, 5, 6], 4, process)
+        self.assertEqual(seen, [(4, 1), (5, 1), (6, 1)])
 
     def test_boundaries_and_cancelled_page(self):
         from manga_translator.rknpu.single import BoardPool
@@ -427,6 +509,68 @@ class JobTests(unittest.TestCase):
                 pool.submit(lambda: None).result(5)
                 self.assertEqual(order, expected)
                 self.assertEqual(change(a, 0).status_code, 409)
+
+    def test_preempt_at_boundary_resume_or_cancel(self):
+        from manga_translator.rknpu.single import BoardPool
+        root = "/translate/jobs"
+        image = io.BytesIO()
+        Image.new("RGB", (8, 8)).save(image, "PNG")
+        raw = image.getvalue()
+
+        def batch(executor, pages, data, profile, workdir):
+            events.append("page 1")
+            started.set()
+            self.assertTrue(boundary.wait(5))
+            jobs.chapter.progress.get()("compositing", 1)
+            events.append("page 2")
+            return tempfile.TemporaryFile(dir=workdir), 2, 1, False
+
+        def single(*args):
+            events.append("reading")
+            reading.set()
+            self.assertTrue(release.wait(5))
+            if fail:
+                raise RuntimeError("provider failed")
+            return SimpleNamespace(text_regions=[])
+
+        for cancel, fail in [(False, False), (True, False), (False, True)]:
+            started, boundary, reading, release = Event(), Event(), Event(), Event()
+            app, events = FastAPI(), []
+            with self.subTest(cancel=cancel, fail=fail), tempfile.TemporaryDirectory() as d, \
+                    BoardPool() as pool, patch.object(jobs.settings, "read", return_value={}), \
+                    patch.object(jobs.settings, "configured", return_value=True), \
+                    patch.object(jobs.chapter, "run", batch):
+                jobs.mount(app, SimpleNamespace(pool=pool, run=single), d)
+                with local_client(app) as client:
+                    try:
+                        parent = client.post(root + "/batch", files=[("images", raw)] * 2).json()
+                        url = root + "/" + parent["id"]
+                        self.assertTrue(started.wait(3))
+                        page = client.post(root + "/single", files={"image": raw}).json()
+                        child = root + "/" + page["id"]
+                        self.assertEqual(client.patch(child + "/priority", json={"priority": 0}).status_code, 200)
+                        self.assertEqual(client.get(url).json()["status"], "running")
+                        self.assertFalse(reading.is_set())
+                        boundary.set()
+                        self.assertTrue(reading.wait(3))
+                        row = client.get(url).json()
+                        self.assertEqual((row["status"], row["preempted"], row["stage"],
+                                          row["pages_completed"], row["queue_position"]),
+                                         ("paused", True, "compositing", 1, 0))
+                        self.assertEqual(client.patch(url + "/priority", json={"priority": 0}).status_code, 409)
+                        if cancel:
+                            self.assertEqual(client.post(url + "/cancel").status_code, 200)
+                    finally:
+                        boundary.set()
+                        release.set()
+                    pool.submit(lambda: None).result(5)
+                    row = client.get(url).json()
+                    self.assertEqual(row["status"], "cancelled" if cancel else "completed")
+                    self.assertFalse(row["preempted"])
+                    self.assertEqual(client.get(child).json()["status"], "failed" if fail else "completed")
+                    self.assertEqual(events, ["page 1", "reading"] + ([] if cancel else ["page 2"]))
+                    client.delete(url)
+                    client.delete(child)
 
     def test_lifecycle(self):
         data = io.BytesIO()

@@ -4,7 +4,7 @@ from threading import Condition
 
 from fastapi import HTTPException
 
-from . import settings
+from . import resident, settings
 from .single import BLOCKED, BoardPool, PageGroup, Work
 
 
@@ -14,6 +14,7 @@ class Scheduler:
         self.workdir = workdir
         self.pool = getattr(executor, "pool", None)
         self.changed = self.pool.changed if isinstance(self.pool, BoardPool) else Condition()
+        self.paused = []
         self.pending = {}  # insertion order is the tie-breaker, even after PATCH
 
     def ordered(self):
@@ -26,6 +27,8 @@ class Scheduler:
     def submit(self, job, data, profile):
         with self.changed:
             job.future = Future()
+            job.scheduler = self
+            job.scale = profile.pre_scale == "waifu2x"
             job.next_batch = self.next_job
             self.pending[job] = (data, profile)
             try:
@@ -44,6 +47,11 @@ class Scheduler:
     def select(self, active_version, parent=None):
         # Called under changed by the board group.
         job = self.next_job()
+        if parent is not None:
+            if parent.stop.is_set() or job is None or job.priority >= parent.priority:
+                return BLOCKED if active_version is not None else None
+            if active_version is not None and self.http_in_flight():
+                return BLOCKED
         if job is None:
             return None
         data, profile = self.pending[job]
@@ -65,7 +73,53 @@ class Scheduler:
         if overlap:
             return self.executor.isolated(turn, data, job.execute, args,
                                           lambda value: setattr(job, "stage", value))
+        if parent is not None and hasattr(self.executor, "isolated"):
+            # The paused chapter owns its asyncio.Runner and request context.
+            return self.executor.isolated(None, data, job.execute, args)
         return job.execute(self.executor, *args)
+
+    def interrupt(self, job):
+        """Suspend only at board checkpoints; keep the parent's stack and ZIP open."""
+        with self.changed:
+            head = self.next_job()
+            if job.stop.is_set() or head is None or head.priority >= job.priority:
+                return
+            # A paused chapter can still have one live HTTP request. Don't
+            # start a third one when two nested chapters are awaiting replies.
+            if self.http_in_flight() + job.translating >= 2:
+                return
+            job.status = "paused"
+            self.paused.append(job)
+
+        urgent = PageGroup(self.changed)
+
+        def take(version):
+            work = self.select(version, parent=job)
+            if work is not None and work is not BLOCKED:
+                urgent.pending.append(take)
+            return work
+
+        lanes = resident.current.get()
+        try:
+            if lanes:
+                if job.spill:
+                    job.spill()
+                lanes.release()
+            urgent.pending.append(take)
+            urgent.drain()
+            if lanes and not job.stop.is_set():
+                lanes.resume(job.scale)
+            elif not lanes and hasattr(self.executor, "residents"):
+                # A nested parallel chapter may have left resident sessions.
+                self.executor.residents.release()
+        finally:
+            with self.changed:
+                self.paused.pop()
+                if not job.stop.is_set():
+                    job.status = "running"
+
+    def http_in_flight(self):
+        return sum(job.translating for job in self.paused)
 
     def reprioritize(self, job, priority):
         with self.changed:

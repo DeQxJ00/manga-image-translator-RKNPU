@@ -91,7 +91,17 @@ class Residents:
             raise
         LOG.info("Chapter RKNN resident=%d reused=%d", len(self.models), previous)
 
+    def resume(self, scale):
+        try:
+            self.warm(scale)
+        except (OSError, RuntimeError) as exc:
+            # warm() releases partial allocations. Keep the same per-page
+            # contexts, but run them one at a time with temporary RKNN handles.
+            LOG.warning("Resuming chapter on one NPU lane (%s)", type(exc).__name__)
+
     def dispatch(self, jobs, offset, operation):
+        width = len(self.workers) or 1
+
         def worker(i):
             import torch
             torch.set_num_threads(1)
@@ -99,9 +109,14 @@ class Residents:
             sessions.set(self.models)
 
             async def run():
-                for j in range((i - offset) % 3, len(jobs), 3):
+                for j in range((i - offset) % width, len(jobs), width):
                     await operation(jobs[j])
             asyncio.run(run())
+
+        if not self.workers:
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(copy_context().run, worker, 0).result()
+            return
 
         futures = []
         try:

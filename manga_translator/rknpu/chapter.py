@@ -122,17 +122,29 @@ class Group:
         self.source.update({key: r.text for key, r in regions.items()})
         saved = {}
         if cache is not None:
-            # Keep prefetched pixels out of RAM while the previous group renders.
-            for key in ("img_rgb", "img_alpha", "mask_raw", "mask"):
-                value = ctx.get(key)
-                if (regions or ctx.get("_resume")) and value is not None:
-                    saved[key] = cache.tell()
-                    np.save(cache, value, allow_pickle=False)
-                ctx[key] = None
-            ctx.input = ctx.img_colorized = ctx.upscaled = ctx.result = None
-            if not ctx.get("_resume"):
-                ctx.textlines = None
+            self.store(ctx, regions, saved, cache)
         self.jobs.append((cfg, ctx, regions, saved))
+
+    def spill(self, cache):
+        # Parallel pages normally stay in RAM. Spill only on an actual
+        # interruption, leaving completed pages and earlier file offsets alone.
+        cache.seek(0, 2)
+        for _, ctx, regions, saved in self.jobs:
+            if ctx.get("input") is not None:
+                self.store(ctx, regions, saved, cache)
+
+    @staticmethod
+    def store(ctx, regions, saved, cache):
+        # Keep prefetched pixels out of RAM while the previous group renders.
+        for key in ("img_rgb", "img_alpha", "mask_raw", "mask"):
+            value = ctx.get(key)
+            if (regions or ctx.get("_resume")) and value is not None:
+                saved[key] = cache.tell()
+                np.save(cache, value, allow_pickle=False)
+            ctx[key] = None
+        ctx.input = ctx.img_colorized = ctx.upscaled = ctx.result = None
+        if not ctx.get("_resume"):
+            ctx.textlines = None
 
     def restore(self, index, cache):
         cfg, ctx, regions, saved = self.jobs[index]
@@ -187,6 +199,8 @@ async def overlap(engine, profile, source, following, lanes, ahead, job):
         return await translate_once(profile, source)
 
     with background_translation(profile, source) as request:
+        if job is not None:
+            job.remote = request
         response = asyncio.wrap_future(request)
         target = None
         if following is None:
@@ -195,6 +209,8 @@ async def overlap(engine, profile, source, following, lanes, ahead, job):
                 progress.get()("translating")
                 target = job.next_batch()
                 if target is not None:
+                    if getattr(target, "priority", 3) != getattr(job, "priority", 3):
+                        target = None
                     break
                 await asyncio.wait([response], timeout=0.25)
             if target and not request.done():
@@ -205,6 +221,12 @@ async def overlap(engine, profile, source, following, lanes, ahead, job):
 
         if following is not None:
             while not request.done() and len(following.jobs) < len(following.pages):
+                if job and getattr(job, "scheduler", None):
+                    head = job.next_batch()
+                    if ((head and head.priority < job.priority)
+                            or (target and (head is not target or target.priority != job.priority))):
+                        # Publish any partial preview before yielding the board.
+                        break
                 if target and target.stop.is_set():
                     break
                 progress.get()("prefetching")
@@ -237,6 +259,7 @@ async def process(engine, pages, profile, workdir, output):
     total = requests = 0
     lanes = resident.current.get()
     job = active_batch.get()
+    interruptible = job is not None and getattr(job, "scheduler", None) is not None
     limit = profile.batch_limit
     groups = iter(Group(i, pages[i:i + limit]) for i in range(0, len(pages), limit))
     current = next(groups, None)
@@ -247,13 +270,16 @@ async def process(engine, pages, profile, workdir, output):
         ahead = files.enter_context(tempfile.TemporaryFile(dir=workdir))
         while current is not None:
             following = next(groups, None)
+            if interruptible and lanes:
+                job.spill = lambda: current.spill(cache)
             if lanes:
                 progress.get()("preparing", current.offset)
                 await current.resume(engine, lanes, cache)
+            wave = 3 if interruptible else len(current.pages)
             while len(current.jobs) < len(current.pages):
                 progress.get()("preparing", current.offset)
                 await prepare(engine, profile, current, lanes, None if lanes else cache,
-                              len(current.pages) if lanes else 1)
+                              wave if lanes else 1)
             source = current.source
             translations = {}
             if source:
@@ -262,9 +288,13 @@ async def process(engine, pages, profile, workdir, output):
                 progress.get()("translating")
                 translations = await overlap(engine, profile, source, following, lanes, ahead, job)
             if lanes:
-                jobs = [current.restore(i, cache) for i in range(len(current.jobs))]
-                await finish_parallel(engine, profile, result, current.offset, lanes, jobs, translations)
-                del jobs
+                for start in range(0, len(current.jobs), wave):
+                    if interruptible:
+                        progress.get()("repairing", current.offset + start)
+                    end = min(start + wave, len(current.jobs))
+                    jobs = [current.restore(i, cache) for i in range(start, end)]
+                    await finish_parallel(engine, profile, result, current.offset + start, lanes, jobs, translations)
+                    del jobs
             else:
                 await finish_serial(engine, profile, result, current, cache, translations)
             cache.seek(0)

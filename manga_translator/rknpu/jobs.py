@@ -25,7 +25,6 @@ class PriorityUpdate(BaseModel):
     priority: int = Field(ge=0, le=3)
 
 
-
 class Job:
     def __init__(self, kind, pages, workdir):
         self.id = uuid.uuid4().hex
@@ -35,6 +34,7 @@ class Job:
         self.status = self.stage = "queued"
         self.completed = 0
         self.priority = 3
+        self.scheduler = self.spill = self.remote = None
         self.stop = threading.Event()
         self.output = None
         self.preview = None
@@ -48,18 +48,27 @@ class Job:
             self.source.close()
             raise
 
+    @property
+    def translating(self):
+        return self.remote is not None and not self.remote.done()
+
     def update(self, stage, completed=None):
         if self.stop.is_set():
             raise CancelledError()
         self.stage = stage
         if completed is not None:
             self.completed = completed
+        if self.kind == "batch" and self.scheduler and stage in (
+                "preparing", "translating", "compositing", "repairing"):
+            self.scheduler.interrupt(self)
+            if self.stop.is_set():
+                raise CancelledError()
 
     def preview_group(self, profile, lanes):
         if self.kind != "batch" or self.version != settings.current.get().get("version", 0):
             return None
         with self.guard:
-            if self.stop.is_set() or self.source.closed:
+            if self.stop.is_set() or self.source.closed or self.preview is not None:
                 return None
             reader = os.fdopen(os.dup(self.source.fileno()), "rb")
         # pread leaves the queued job's file offset intact.
@@ -79,7 +88,7 @@ class Job:
 
     def save_preview(self, group, cache, parallel):
         with self.guard:
-            if self.stop.is_set():
+            if self.stop.is_set() or self.status != "queued":
                 return
             cache.flush()
             self.preview = (group.jobs, group.source, os.fdopen(os.dup(cache.fileno()), "r+b"), parallel)
@@ -107,6 +116,7 @@ class Job:
             try:
                 self.output, *_ = chapter.run(executor, pages, data, profile, workdir)
             finally:
+                self.remote = self.spill = None
                 chapter.active_batch.reset(batch)
                 chapter.progress.reset(token)
             self.mime, self.name = "application/zip", "chapter.zip"
@@ -166,7 +176,7 @@ def mount(app, executor, workdir):
 
     def finish(job, future):
         slots.release()
-        job.next_batch = None
+        job.scheduler = job.next_batch = None
         if future.cancelled() or job.stop.is_set():
             job.status = "cancelled"
         elif future.exception():

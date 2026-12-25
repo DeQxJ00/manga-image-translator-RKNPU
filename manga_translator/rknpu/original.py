@@ -53,7 +53,8 @@ class BoardExecutor:
         # async clients or the runner with a page suspended on network I/O.
         worker = copy(self)
         worker.engine = engine = copy(self.engine)
-        turn.stage = stage
+        if turn is not None:
+            turn.stage = stage
         engine.turn = turn
         engine._progress_hooks = list(self.engine._progress_hooks)
         engine._model_usage_timestamps = {}
