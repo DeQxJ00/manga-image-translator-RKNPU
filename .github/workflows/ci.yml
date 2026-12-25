@@ -1,12 +1,15 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
       - '.github/workflows/ci.yml'
       - 'manga_translator/**'
       - 'test/**'
+      - 'server/**/*.py'
+      - 'pytest.ini'
       - 'pyproject.toml'
       - 'requirements.txt'
       - 'requirements-dev.txt'
@@ -16,6 +19,8 @@ on:
       - '.github/workflows/ci.yml'
       - 'manga_translator/**'
       - 'test/**'
+      - 'server/**/*.py'
+      - 'pytest.ini'
       - 'pyproject.toml'
       - 'requirements.txt'
       - 'requirements-dev.txt'
@@ -27,9 +32,9 @@ jobs:
         python-version: ["3.12", "3.13"]
       fail-fast: false
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v3
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install dependencies
@@ -37,11 +42,34 @@ jobs:
         python3 -mvenv venv
         venv/bin/pip install -r requirements.txt -r requirements-dev.txt
     - name: Test
+      id: tests
+      shell: bash
       run: |
-        venv/bin/pytest test
+        set -o pipefail
+        venv/bin/python -m pytest test -m 'not translation_integration' -ra --tb=short --color=no 2>&1 | tee "$RUNNER_TEMP/pytest.log"
       timeout-minutes: 5
-    - name: Lint *.py files
+    - name: Summarize pytest errors
+      if: failure() && steps.tests.outcome == 'failure'
+      shell: bash
       run: |
-        venv/bin/pylint $(git ls-files '*.py')
+        {
+          echo '### pytest — Python ${{ matrix.python-version }}'
+          echo '```text'
+          tail -n 80 "$RUNNER_TEMP/pytest.log"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+    - name: Run live translation and model integration tests
+      if: github.event_name == 'workflow_dispatch'
+      timeout-minutes: 20
+      run: venv/bin/python -m pytest test -m translation_integration -ra
+    - name: Pylint (advisory)
+      run: |
+        status=0
+        git ls-files -z '*.py' | xargs -0 venv/bin/pylint --output-format=text > "$RUNNER_TEMP/pylint.log" || status=$?
+        cat "$RUNNER_TEMP/pylint.log"
+        if [ "$status" -ne 0 ]; then
+          echo '::warning::Pylint reported issues. See the advisory step for details.'
+          exit "$status"
+        fi
       if: always()
       continue-on-error: true # to not fail CI on lint errors

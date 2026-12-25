@@ -21,7 +21,7 @@ async def test_finnish_deepl_dispatch(monkeypatch):
     client = Mock()
     client.translate_text.return_value.text = 'Hyvää päivää!\nNähdään!'
     monkeypatch.setattr(deepl, 'DEEPL_AUTH_KEY', 'test-key')
-    monkeypatch.setattr(deepl.deepl, 'Translator', lambda key: client)
+    monkeypatch.setattr('deepl.Translator', lambda key: client)
     monkeypatch.setitem(translator_cache, Translator.deepl, deepl.DeeplTranslator())
 
     config = TranslatorConfig(translator='deepl', target_lang='FIN')

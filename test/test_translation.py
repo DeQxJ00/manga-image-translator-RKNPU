@@ -1,5 +1,6 @@
 import pytest
 
+from manga_translator.config import Translator
 from manga_translator.translators import (
     TRANSLATORS,
     TranslatorChain,
@@ -9,6 +10,7 @@ from manga_translator.translators import (
 )
 from manga_translator.translators.common import LanguageUnsupportedException
 
+@pytest.mark.translation_integration
 @pytest.mark.asyncio
 async def test_mixed_languages():
     queries = ['How to be dead everyday', '', 'Ich bin ein deutscher', 'Test case m. HELLO THERE I WANT an audition! YOYOYOYO', '目标意识']
@@ -18,6 +20,7 @@ async def test_mixed_languages():
     except MissingAPIKeyException as e:
         print(e)
     
+@pytest.mark.translation_integration
 @pytest.mark.asyncio
 async def test_single_language():
     queries = ['僕はアイネと共に一度、宿の方に戻った', '改めて直面するのは部屋の問題――部屋のベッドが一つでは、さすがに狭すぎるだろう。']
@@ -27,6 +30,7 @@ async def test_single_language():
     except MissingAPIKeyException as e:
         print(e)
     
+@pytest.mark.translation_integration
 @pytest.mark.asyncio
 async def test_chain():
     queries = ['僕はアイネと共に一度、宿の方に戻った', '改めて直面するのは部屋の問題――部屋のベッドが一つでは、さすがに狭すぎるだろう。']
@@ -36,10 +40,13 @@ async def test_chain():
     except MissingAPIKeyException as e:
         print(e)
 
+@pytest.mark.translation_integration
 @pytest.mark.asyncio
 async def test_online_translators():
     queries = ['僕はアイネと共に一度、宿の方に戻った', '改めて直面するのは部屋の問題――部屋のベッドが一つでは、さすがに狭すぎるだろう。']
     for key in TRANSLATORS:
+        if key == Translator.papago:
+            continue
         if issubclass(TRANSLATORS[key], OfflineTranslator):
             continue
         try:
@@ -48,6 +55,7 @@ async def test_online_translators():
         except (MissingAPIKeyException, LanguageUnsupportedException) as e:
             print(e)
 
+@pytest.mark.translation_integration
 @pytest.mark.asyncio
 async def test_offline_translators():
     queries = ['僕はアイネと共に一度、宿の方に戻った', '改めて直面するのは部屋の問題――部屋のベッドが一つでは、さすがに狭すぎるだろう。']

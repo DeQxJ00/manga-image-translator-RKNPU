@@ -84,8 +84,9 @@ class Model48pxOCR(OfflineOCR):
             is_quadrilaterals = True
 
         ix = 0
-        group = getattr(self.model.backbone, "line_batches", None)
-        batches = (group(perm, [im.shape[1] for im in region_imgs], max_chunk_size)
+        backbone = getattr(self.model, "backbone", None)
+        group = getattr(type(backbone), "line_batches", None)
+        batches = (group(backbone, perm, [im.shape[1] for im in region_imgs], max_chunk_size)
                    if group else chunks(perm, max_chunk_size))
         for indices in batches:
             N = len(indices)
