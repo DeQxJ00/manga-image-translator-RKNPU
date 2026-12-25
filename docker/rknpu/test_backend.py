@@ -182,14 +182,31 @@ class ChapterTests(unittest.TestCase):
             self.assertEqual(z.namelist(), ["0001.png", "0002.png", "0003.png"])
 
 
-class CTCWidthTests(unittest.TestCase):
+class OCRWidthTests(unittest.TestCase):
+    def test_ar_mixed_and_boundary(self):
+        from manga_translator.rknpu.ocr import line_batches, WIDTHS, WIDE
+        for name, cutoff in (("ocr32", 761), ("ocr48", 1017)):
+            widths = [120, cutoff, cutoff + 1, 4089, 4090, 60]
+            for profiles in (WIDTHS[name], WIDTHS[name] + WIDE):
+                groups = list(line_batches(name, range(6), widths, 16, profiles))
+                self.assertEqual(groups, [[0, 1], [2], [3], [4], [5]])
+
+    def test_ocr32_long_positions(self):
+        import torch
+        from manga_translator.ocr.model_32px import PositionalEncoding
+        pos = PositionalEncoding(320, max_len=768)
+        expected = PositionalEncoding(320, max_len=1025).pe
+        torch.testing.assert_close(pos(torch.zeros_like(expected)), expected)
+        torch.testing.assert_close(pos(torch.zeros_like(expected[760:]), 760), expected[760:])
+        self.assertEqual(len(pos.pe), 768)
+
     def test_ctc_mixed_and_boundary(self):
-        from manga_translator.rknpu.ocr import ctc_batches, WIDTHS, CTC_WIDE
+        from manga_translator.rknpu.ocr import line_batches, WIDTHS, WIDE
         widths = [1017, 120, 1018, 2948, 3962, 3963, 3500, 3400, 32]
-        for profiles in (WIDTHS["ctc"], WIDTHS["ctc"] + CTC_WIDE):
-            groups = list(ctc_batches(range(len(widths)), widths, 16, profiles))
+        for profiles in (WIDTHS["ctc"], WIDTHS["ctc"] + WIDE):
+            groups = list(line_batches("ctc", range(len(widths)), widths, 16, profiles))
             self.assertEqual(groups, [[0, 1], [2], [3], [4], [5], [6], [7], [8]])
-        normal = list(ctc_batches(range(17), [200] * 17, 16, WIDTHS["ctc"]))
+        normal = list(line_batches("ctc", range(17), [200] * 17, 16, WIDTHS["ctc"]))
         self.assertEqual([len(g) for g in normal], [16, 1])
 
     def test_ctc_optional_widths_and_missing_tail(self):
@@ -200,7 +217,7 @@ class CTCWidthTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.object(ocr, "models", return_value=Path(tmp)):
             for width in (384, 1152, 4096):
                 Path(tmp, f"ctc_{width}x48.rknn").touch()
-            self.assertEqual(ocr.ctc_profiles(), (384, 1152, 4096))
+            self.assertEqual(ocr.profiles_for("ctc"), (384, 1152, 4096))
             stats = ocr.FallbackStats()
             token = ocr.fallback_stats.set(stats)
             try:

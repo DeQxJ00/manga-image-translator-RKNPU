@@ -133,7 +133,7 @@ bash rknpu.sh run --ocr 48px --erase 22.jpg
 | 模块 | 容器当前能力 |
 |---|---|
 | Default 高清检测 | NPU 推理，复用原项目后处理。已测长边 2048，补边后 2048×1536 和 1536×2048 两种画布 |
-| OCR48 / OCR32 | `--ocr 48px`（默认）或 `--ocr 32px`。多档宽度，支持投影缓存与逐步解码加速 |
+| OCR48 / OCR32 | `--ocr 48px`（默认）或 `--ocr 32px`。多档宽度，支持投影缓存与逐步解码加速。可选[长行模型](docker/rknpu/README.md#ocr48-和-ocr32-长文字行)支持补边后宽度至 4096 px |
 | CTC | `--ocr 48px_ctc`。NPU 图像特征，CPU 识别头。可选[长行模型](docker/rknpu/README.md#ctc-长文字行)支持补边后宽度至 4096 px |
 | 文字擦除 | `--erase`。CTD 掩码和分块 AOT 均使用 NPU |
 | Web 和 API 修复 | Default（AOT）、LaMa MPE、LaMa Large、Stable Diffusion（6 或 50 步）。见[模型准备](docker/rknpu/WEB.md#修复模型) |

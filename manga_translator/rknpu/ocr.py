@@ -14,7 +14,7 @@ from .runtime import Session, models, distribute
 
 WIDTHS = {"ocr32": (256, 512, 768), "ocr48": (256, 512, 1024),
           "ctc": (384, 640, 768, 1152)}
-CTC_WIDE = (1536, 2048, 2560, 3072, 4096)
+WIDE = (1536, 2048, 2560, 3072, 4096)
 LOG = logging.getLogger(__name__)
 fallback_stats = ContextVar("ocr_fallback_stats", default=None)
 
@@ -32,28 +32,32 @@ class FallbackStats:
             self.seconds += elapsed
 
 
-def ctc_profiles():
+def model_name(name, width):
+    if width == 256:
+        return name
+    height = 32 if name == "ocr32" else 48
+    return f"{name}_{width}x{height}"
+
+
+def profiles_for(name):
     root = models()
-    return tuple(w for w in WIDTHS["ctc"] + CTC_WIDE if (root / f"ctc_{w}x48.rknn").is_file())
+    return tuple(w for w in WIDTHS[name] + WIDE if (root / (model_name(name, w) + ".rknn")).is_file())
 
 
-def ctc_batches(indices, widths, limit, profiles):
-    """Preserve ordinary CTC batches; isolate wide and unsupported lines."""
+def line_batches(name, indices, widths, limit, profiles):
+    """Keep the original decoder padding for ordinary lines, isolate longer ones."""
+    padding = 135 if name == "ctc" else 7
+    normal = max((w for w in profiles if w in WIDTHS[name]), default=0)
     batch = []
-    previous = None
     for index in indices:
-        padded = widths[index] + 135  # Same 7 + 128 pixels as the upstream CTC input.
-        target = next((w for w in profiles if w >= padded), None)
-        # The decoder attends to padding. Keep the original narrow batches intact.
-        if target is not None and target <= 1152:
-            target = 1152
-        # Limit attention/logit memory. Each long line keeps its own right edge.
-        capacity = limit if target == 1152 else 1
-        if batch and (previous != target or len(batch) >= capacity):
+        wide = widths[index] + padding > normal
+        if batch and (wide or len(batch) == limit):
             yield batch
             batch = []
-        batch.append(index)
-        previous = target
+        if wide:
+            yield [index]
+        else:
+            batch.append(index)
     if batch:
         yield batch
 
@@ -65,19 +69,19 @@ class Backbone(nn.Module):
         self.name = name
         self.shape_model = copy.deepcopy(original).to("meta")
 
-    def ctc_batches(self, indices, widths, limit):
-        return ctc_batches(indices, widths, limit, ctc_profiles())
+    def line_batches(self, indices, widths, limit):
+        return line_batches(self.name, indices, widths, limit, profiles_for(self.name))
 
     def forward(self, x):
         batch, channels, h, w = x.shape
-        profiles = ctc_profiles() if self.name == "ctc" else WIDTHS[self.name]
+        profiles = profiles_for(self.name)
         target = next((width for width in profiles if width >= w), None)
         edge = None
-        if self.name == "ctc" and w > 1152 and target is not None and target != w:
-            # Two stride-2 pools require matching the original width modulo four.
+        if target in WIDE and target != w:
+            # Two stride-2 layers require matching the original width modulo four.
             # An exact suffix restores the CNN boundary lost to right padding.
-            edge = 640 + w % 4
-            if not (models() / f"ctc_{edge}x48.rknn").is_file():
+            edge = (640 if self.name == "ctc" else 768) + w % 4
+            if edge > w or not (models() / (model_name(self.name, edge) + ".rknn")).is_file():
                 target = None
         if target is None:
             LOG.warning("%s: no compatible profile for width %d, using CPU", self.name, w)
@@ -91,7 +95,7 @@ class Backbone(nn.Module):
                 stats.add(batch, elapsed)
             LOG.info("%s CPU fallback: width=%d lines=%d seconds=%.3f", self.name, w, batch, elapsed)
             return result
-        name = self.name if target == 256 else f"{self.name}_{target}x{h}"
+        name = model_name(self.name, target)
         # Trim features to the original CNN length. The three networks have
         # different rounding rules for non-multiple-of-four input widths.
         shape = self.shape_model(torch.empty(1, channels, h, w, device="meta")).shape
@@ -106,7 +110,7 @@ class Backbone(nn.Module):
             if edge:
                 # Replace 80 feature columns (320 input pixels); the first 320+
                 # pixels in the suffix provide context for the convolution stack.
-                with Session(f"ctc_{edge}x48", (h, edge, channels), core=core) as tail:
+                with Session(model_name(self.name, edge), (h, edge, channels), core=core) as tail:
                     for index in indices:
                         suffix = np.ascontiguousarray(inputs[index, :, w-edge:w, :])
                         right = tail.run(suffix)[0].reshape(shape[1], -1)

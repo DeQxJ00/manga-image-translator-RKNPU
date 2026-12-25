@@ -82,7 +82,7 @@ class Model48pxCTCOCR(OfflineOCR):
                 perm = sorted(range(len(region_imgs)), key = lambda x: region_imgs[x].shape[1])
 
         ix = 0
-        group = getattr(self.model.backbone, "ctc_batches", None)
+        group = getattr(self.model.backbone, "line_batches", None)
         batches = (group(perm, [im.shape[1] for im in region_imgs], max_chunk_size)
                    if group else chunks(perm, max_chunk_size))
         for indices in batches:

@@ -76,7 +76,10 @@ class Model32pxOCR(OfflineOCR):
             is_quadrilaterals = True
 
         ix = 0
-        for indices in chunks(perm, max_chunk_size):
+        group = getattr(self.model.backbone, "line_batches", None)
+        batches = (group(perm, [im.shape[1] for im in region_imgs], max_chunk_size)
+                   if group else chunks(perm, max_chunk_size))
+        for indices in batches:
             N = len(indices)
             widths = [region_imgs[i].shape[1] for i in indices]
             max_width = 4 * (max(widths) + 7) // 4
@@ -304,8 +307,13 @@ class PositionalEncoding(nn.Module):
         self.register_buffer('pe', pe)
 
     def forward(self, x, offset = 0):
-        x = x + self.pe[offset: offset + x.size(0), :]
-        return x#self.dropout(x)
+        end = offset + x.size(0)
+        pe = self.pe
+        if end > len(pe):
+            # Keep the checkpoint buffer intact. Extend the sinusoid for long inputs.
+            extra = PositionalEncoding(pe.size(-1), max_len=end).pe[len(pe):].to(pe)
+            pe = torch.cat((pe, extra))
+        return x + pe[offset:end]
 
 def generate_square_subsequent_mask(sz):
     mask = (torch.triu(torch.ones(sz, sz)) == 1).transpose(0, 1)
