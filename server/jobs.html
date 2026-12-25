@@ -21,6 +21,10 @@ progress{width:100%;accent-color:var(--accent)}
 <p>仅列出通过 /translate/jobs 提交的任务。采用 <a href="/settings/api">Suwayomi API 设置</a>，关闭网页后继续执行。任务结束后保留 60 分钟，服务重启会清空记录和结果。</p>
 <form id="submitJob">
 <select aria-label="任务类型" id="kind"><option value="single">单页翻译</option><option value="batch">整话翻译</option></select>
+<select id="priority" aria-label="任务优先级">
+<option value="0">P0 当前阅读</option><option value="1">P1 阅读预载</option>
+<option value="2">P2 整话补齐</option><option value="3" selected>P3 手动或下载后翻译</option>
+</select>
 <input type="file" required id="files" aria-label="选择图片或整话压缩包" accept=".jpg,.jpeg,.png,.webp">
 <button type="submit">提交任务</button>
 </form>
@@ -31,7 +35,7 @@ progress{width:100%;accent-color:var(--accent)}
 <script>
 const $=id=>document.getElementById(id)
 const root='/translate/jobs'
-const labels={queued:'排队中',running:'执行中',cancelled:'已取消',cancelling:'等待停止',completed:'已完成',failed:'失败',preparing:'放大、检测与识别',prefetching:'等待译文 · 预处理下一组',waiting_render:'译文已返回 · 等待合成',paused:'暂停前处理 · 正在合成其他页面',textline_merge:'文本合并',loading:'加载',translating:'翻译',inpainting:'修复',rendering:'排版',compositing:'修复与排版',packing:'打包',saving:'保存',detection:'文字检测',ocr:'文字识别',upscaling:'放大'}
+const labels={queued:'排队中',running:'执行中',cancelled:'已取消',cancelling:'等待停止',completed:'已完成',failed:'失败',preparing:'放大、检测与识别',prefetching:'等待译文 · 预处理下一组',waiting_render:'译文已返回 · 等待合成',paused:'已暂停 · 等待恢复',repairing:'准备修复',textline_merge:'文本合并',loading:'加载',translating:'翻译',inpainting:'修复',rendering:'排版',compositing:'修复与排版',packing:'打包',saving:'保存',detection:'文字检测',ocr:'文字识别',upscaling:'放大'}
 async function request(path='',options={}){
  const r=await fetch(root+path,{cache:'no-store',...options})
  const data=await r.json()
@@ -48,6 +52,7 @@ $('submitJob').onsubmit=async e=>{
  e.preventDefault()
  const kind=$('kind').value, files=Array.from($('files').files)
  const form=new FormData()
+ form.append('priority',$('priority').value)
  if(kind==='single')form.append('image',files[0])
  else if(files.some(f=>/\.(zip|cbz)$/i.test(f.name))){
   if(files.length!==1){$('message').textContent='请选择一个压缩包或多张图片';return}
@@ -67,8 +72,9 @@ function card(j){
  const item=document.createElement('article')
  item.innerHTML='<div class="row"><strong></strong><span></span></div><progress></progress><small></small>'
  const row=item.firstChild
- row.querySelector('strong').textContent=(j.kind==='single'?'单页':'整话')+' · '+labels[j.status]
- const detail=j.status==='running'?(labels[j.stage]||j.stage):j.status==='queued'?(j.stage==='prefetched'?'已预处理部分页面 · ':'')+'异步队列第 '+j.queue_position+' 位':''
+ row.querySelector('strong').textContent=(j.kind==='single'?'单页':'整话')+' · P'+j.priority+' · '+labels[j.status]
+ const stage=j.stage==='paused'?'暂停前处理 · 正在合成其他页面':(labels[j.stage]||j.stage)
+ const detail=['running','paused'].includes(j.status)?stage:j.status==='queued'?(j.stage==='prefetched'?'已预处理部分页面 · ':'')+'异步队列第 '+j.queue_position+' 位':''
  row.querySelector('span').textContent=detail
  const bar=item.querySelector('progress')
  bar.max=j.pages_total
@@ -81,7 +87,23 @@ function card(j){
   link.textContent='下载结果'
   row.append(link)
  }
- const active=['queued','running','cancelling'].includes(j.status)
+ if(j.status==='queued'){
+  const priority=$('priority').cloneNode(true)
+  priority.removeAttribute('id')
+  priority.setAttribute('aria-label','调整任务 '+j.id+' 的优先级')
+  priority.value=String(j.priority)
+  priority.onchange=async()=>{
+   priority.disabled=true
+   try{
+    await request('/'+j.id+'/priority',{method:'PATCH',headers:{'Content-Type':'application/json'},
+                  body:JSON.stringify({priority:Number(priority.value)})})
+    $('message').textContent=''
+   }catch(err){$('message').textContent=err.message}
+   finally{priority.disabled=false;priority.blur();await refresh()}
+  }
+  row.append(priority)
+ }
+ const active=['queued','running','paused','cancelling'].includes(j.status)
  const button=document.createElement('button')
  button.textContent=active?'取消':'删除'
  button.disabled=j.status==='cancelling'
@@ -101,7 +123,7 @@ async function refresh(){
  const current=++sequence
  try{
   const jobs=await request()
-  if(sequence!==current)return
+  if(sequence!==current||$('list').querySelector('select:focus,select:disabled'))return
   $('count').textContent=jobs.length?'共 '+jobs.length+' 个任务':'暂无异步任务'
   $('list').replaceChildren(...jobs.map(card))
  }catch(err){$('count').textContent='读取失败，正在重试'}
