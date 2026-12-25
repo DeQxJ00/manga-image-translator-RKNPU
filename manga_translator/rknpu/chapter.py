@@ -1,5 +1,7 @@
-"""Chapter translation. Keep only OCR regions in memory between passes."""
+"""Chapter translation with bounded lookahead during remote translation."""
 import asyncio
+from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from contextvars import copy_context, ContextVar
 import io
 import json
@@ -20,6 +22,7 @@ from . import settings, upscale, resident
 from .suwayomi import Profile
 from .web import validate
 
+active_batch = ContextVar("active_batch", default=None)
 progress = ContextVar("chapter_progress", default=lambda *args: None)
 MAX_BODY = 128 * 1024**2
 LOG = logging.getLogger("uvicorn.error")
@@ -86,19 +89,188 @@ async def translate_once(profile, source):
         raise HTTPException(502, "整话翻译失败或译文编号不完整，请检查服务或调小每组页数。未自动重试。") from None
 
 
+@contextmanager
+def background_translation(profile, source):
+    # dispatch() and CPU preprocessing block the board loop. Only network I/O
+    # gets a separate event loop; models and the ZIP writer stay on the board.
+    loop = asyncio.new_event_loop()
+
+    def network():
+        with asyncio.Runner(loop_factory=lambda: loop):
+            loop.run_forever()
+
+    with ThreadPoolExecutor(1, thread_name_prefix="chapter-http") as pool:
+        worker = pool.submit(network)
+        request = asyncio.run_coroutine_threadsafe(translate_once(profile, source), loop)
+        try:
+            yield request
+        finally:
+            request.cancel()
+            loop.call_soon_threadsafe(loop.stop)
+            worker.result()
+
+
+class Group:
+    def __init__(self, offset, pages):
+        self.offset = offset
+        self.pages = pages
+        self.jobs = []
+        self.source = {}
+
+    def add(self, cfg, ctx, cache):
+        regions = page_regions(self.offset + len(self.jobs) + 1, ctx)
+        self.source.update({key: r.text for key, r in regions.items()})
+        saved = {}
+        if cache is not None:
+            # Keep prefetched pixels out of RAM while the previous group renders.
+            for key in ("img_rgb", "img_alpha", "mask_raw", "mask"):
+                value = ctx.get(key)
+                if (regions or ctx.get("_resume")) and value is not None:
+                    saved[key] = cache.tell()
+                    np.save(cache, value, allow_pickle=False)
+                ctx[key] = None
+            ctx.input = ctx.img_colorized = ctx.upscaled = ctx.result = None
+            if not ctx.get("_resume"):
+                ctx.textlines = None
+        self.jobs.append((cfg, ctx, regions, saved))
+
+    def restore(self, index, cache):
+        cfg, ctx, regions, saved = self.jobs[index]
+        if ctx.input is None:
+            ctx.input = Image.open(io.BytesIO(self.pages[index]))
+        for key, position in saved.items():
+            cache.seek(position)
+            ctx[key] = np.load(cache, allow_pickle=False)
+        ctx.by_id = regions
+        return cfg, ctx
+
+    async def resume(self, engine, lanes, cache):
+        # Only the last speculative wave can contain partially processed pages.
+        start = next((i for i, (_, ctx, _, _) in enumerate(self.jobs) if ctx.get("_resume")), None)
+        if start is None:
+            return
+        tail = [self.restore(i, cache) for i in range(start, len(self.jobs))]
+        await run_frontend(engine, tail, self.offset + start, lanes)
+        del self.jobs[start:]
+        for cfg, ctx in tail:
+            self.add(cfg, ctx, None)
+        self.source = {k: r.text for _, _, regions, _ in self.jobs for k, r in regions.items()}
+
+
+async def prepare(engine, profile, group, lanes, cache, count, ready=None):
+    start = len(group.jobs)
+    pages = group.pages[start:start + count]
+    if lanes:
+        from ..manga_translator import Context
+        jobs = []
+        for raw in pages:
+            im = Image.open(io.BytesIO(raw))
+            cfg = profile.translation(im.size)
+            cfg.translator.enable_post_translation_check = False
+            jobs.append((cfg, Context(input=im, img_colorized=im, _resume="start")))
+        await run_frontend(engine, jobs, group.offset + start, lanes, ready)
+        for cfg, ctx in jobs:
+            group.add(cfg, ctx, cache)
+    else:
+        for raw in pages:
+            image = Image.open(io.BytesIO(raw))
+            cfg = profile.translation(image.size)
+            cfg.translator.enable_post_translation_check = False
+            if cfg.upscale.upscale_ratio:
+                upscale.check(image, profile.pre_scale, cfg.upscale.upscale_ratio)
+            ctx = await engine._translate_until_translation(image, cfg)
+            group.add(cfg, ctx, cache)
+
+
+async def overlap(engine, profile, source, following, lanes, ahead, job):
+    if following is None and job is None:
+        return await translate_once(profile, source)
+
+    with background_translation(profile, source) as request:
+        response = asyncio.wrap_future(request)
+        target = None
+        if following is None:
+            # A client may enqueue a second chapter after the HTTP request starts.
+            while not request.done():
+                progress.get()("translating")
+                target = job.next_batch()
+                if target is not None:
+                    break
+                await asyncio.wait([response], timeout=0.25)
+            if target and not request.done():
+                try:
+                    following = target.preview_group(profile, lanes)
+                except Exception as exc:
+                    LOG.warning("Cannot read queued preview (%s)", type(exc).__name__)
+
+        if following is not None:
+            while not request.done() and len(following.jobs) < len(following.pages):
+                if target and target.stop.is_set():
+                    break
+                progress.get()("prefetching")
+                try:
+                    await prepare(engine, profile, following, lanes, ahead, 3 if lanes else 1, request.done)
+                except CancelledError:
+                    raise
+                except Exception as exc:
+                    if not target:
+                        raise
+                    # Speculative work for another request cannot fail this one.
+                    LOG.warning("Skipping queued preview (%s)", type(exc).__name__)
+                    following = None
+                    break
+            if following and following.jobs:
+                if target:
+                    try:
+                        target.save_preview(following, ahead, bool(lanes))
+                    except OSError as exc:
+                        LOG.warning("Cannot cache queued preview (%s)", type(exc).__name__)
+                LOG.info("Chapter prepared %d pages during translation", len(following.jobs))
+        progress.get()("translating")
+        while job and not response.done():
+            await asyncio.wait([response], timeout=0.25)
+            progress.get()("translating")
+        return await response
+
+
 async def process(engine, pages, profile, workdir, output):
     total = requests = 0
-    with zipfile.ZipFile(output, "w") as result:
-        for offset in range(0, len(pages), profile.batch_limit):
-            progress.get()("preparing", offset)
-            group = pages[offset:offset + profile.batch_limit]
-            lanes = resident.current.get()
+    lanes = resident.current.get()
+    job = active_batch.get()
+    limit = profile.batch_limit
+    groups = iter(Group(i, pages[i:i + limit]) for i in range(0, len(pages), limit))
+    current = next(groups, None)
+    with zipfile.ZipFile(output, "w") as result, ExitStack() as files:
+        # Alternate two anonymous files so reads never overwrite the next group.
+        cached = job.take_preview(current, bool(lanes)) if job and current else None
+        cache = files.enter_context(cached or tempfile.TemporaryFile(dir=workdir))
+        ahead = files.enter_context(tempfile.TemporaryFile(dir=workdir))
+        while current is not None:
+            following = next(groups, None)
             if lanes:
-                count = await process_parallel(engine, group, profile, result, offset, lanes)
+                progress.get()("preparing", current.offset)
+                await current.resume(engine, lanes, cache)
+            while len(current.jobs) < len(current.pages):
+                progress.get()("preparing", current.offset)
+                await prepare(engine, profile, current, lanes, None if lanes else cache,
+                              len(current.pages) if lanes else 1)
+            source = current.source
+            translations = {}
+            if source:
+                total += len(source)
+                requests += 1
+                progress.get()("translating")
+                translations = await overlap(engine, profile, source, following, lanes, ahead, job)
+            if lanes:
+                jobs = [current.restore(i, cache) for i in range(len(current.jobs))]
+                await finish_parallel(engine, profile, result, current.offset, lanes, jobs, translations)
+                del jobs
             else:
-                count = await process_group(engine, group, profile, workdir, result, offset)
-            total += count
-            requests += int(count > 0)
+                await finish_serial(engine, profile, result, current, cache, translations)
+            cache.seek(0)
+            cache.truncate()
+            cache, ahead = ahead, cache
+            current = following
         progress.get()("packing", len(pages))
     return total, requests
 
@@ -123,45 +295,61 @@ async def apply_translations(engine, cfg, ctx, regions, translations, profile):
         ctx.text_regions = await engine._apply_post_translation_processing(ctx, cfg)
 
 
-async def process_parallel(engine, pages, profile, result, offset, lanes):
-    from .. import detection, inpainting, ocr
-    from ..manga_translator import Context, load_image, dump_image
+def check_cancelled():
+    job = active_batch.get()
+    if job is not None and job.stop.is_set():
+        raise CancelledError()
 
-    jobs = []
-    for raw in pages:
-        im = Image.open(io.BytesIO(raw))
-        cfg = profile.translation(im.size)
-        cfg.translator.enable_post_translation_check = False
-        jobs.append((cfg, Context(input=im, img_colorized=im)))
+
+async def run_frontend(engine, jobs, offset, lanes, ready=None):
+    from .. import detection, inpainting, ocr
+    from ..manga_translator import load_image
+
     cfg = jobs[0][0]
     detection.get_detector(cfg.detector.detector)
     inpainting.get_inpainter(cfg.inpainter.inpainter)
     await ocr.prepare(cfg.ocr.ocr)
 
     async def prepare(job):
+        check_cancelled()
         cfg, ctx = job
-        image = await engine._run_upscaling(cfg, ctx) if cfg.upscale.upscale_ratio else ctx.input
-        ctx.img_rgb, ctx.img_alpha = load_image(image)
-        ctx.textlines, ctx.mask_raw, ctx.mask = await engine._run_detection(cfg, ctx)
-        if ctx.textlines:
+        if not ctx._resume:
+            return
+        if ctx._resume == "start":
+            image = await engine._run_upscaling(cfg, ctx) if cfg.upscale.upscale_ratio else ctx.input
+            ctx.img_rgb, ctx.img_alpha = load_image(image)
+            ctx._resume = "detect"
+        if ctx._resume == "detect":
+            check_cancelled()
+            if ready and ready():
+                return
+            ctx.textlines, ctx.mask_raw, ctx.mask = await engine._run_detection(cfg, ctx)
+            ctx._resume = "ocr"
+        if ctx._resume == "ocr" and ctx.textlines:
+            check_cancelled()
+            if ready and ready():
+                return
             ctx.textlines = await engine._run_ocr(cfg, ctx)
+            ctx._resume = "merge"
+        if ctx.textlines and ready and ready():
+            return
         ctx.text_regions = await engine._run_textline_merge(cfg, ctx) if ctx.textlines else []
-        ctx.textlines = None
+        ctx.textlines = ctx._resume = None
 
     lanes.dispatch(jobs, offset, prepare)
-    source = {}
-    for page, (_, ctx) in enumerate(jobs, offset + 1):
-        ctx.by_id = page_regions(page, ctx)
-        source.update({key: r.text for key, r in ctx.by_id.items()})
-    progress.get()("translating")
-    translations = await translate_once(profile, source) if source else {}
+
+
+async def finish_parallel(engine, profile, result, offset, lanes, jobs, translations):
+    from ..manga_translator import dump_image
 
     async def repair(job):
+        check_cancelled()
         cfg, ctx = job
         await apply_translations(engine, cfg, ctx, ctx.by_id, translations, profile)
         if ctx.text_regions:
             if ctx.mask is None:
                 ctx.mask = await engine._run_mask_refinement(cfg, ctx)
+            check_cancelled()
             ctx.img_inpainted = await engine._run_inpainting(cfg, ctx)
         ctx.mask_raw = None
 
@@ -178,51 +366,21 @@ async def process_parallel(engine, pages, profile, result, offset, lanes):
         with result.open(f"{page:04d}.png", "w") as dest:
             image.save(dest, "PNG")
         ctx.clear()
-    return len(source)
 
 
-async def process_group(engine, pages, profile, workdir, result, offset):
-    source, jobs = {}, []
-    with tempfile.TemporaryFile(dir=workdir) as cache:
-        for page, raw in enumerate(pages, offset + 1):
-            progress.get()("preparing", offset)
-            image = Image.open(io.BytesIO(raw))
-            cfg = profile.translation(image.size)
-            cfg.translator.enable_post_translation_check = False
-            if cfg.upscale.upscale_ratio:
-                upscale.check(image, profile.pre_scale, cfg.upscale.upscale_ratio)
-            ctx = await engine._translate_until_translation(image, cfg)
-            regions = page_regions(page, ctx)
-            source.update({key: r.text for key, r in regions.items()})
-            # Spill page pixels and masks into an anonymous file, never the public gallery.
-            arrays = []
-            if regions:
-                for key in ("img_rgb", "img_alpha", "mask_raw", "mask"):
-                    value = ctx.get(key)
-                    if value is not None:
-                        arrays.append(key)
-                        np.save(cache, value, allow_pickle=False)
-                        ctx[key] = None
-            ctx.input = ctx.img_colorized = ctx.upscaled = ctx.result = None
-            ctx.textlines = None
-            jobs.append((cfg, ctx, regions, arrays))
-        progress.get()("translating")
-        translations = await translate_once(profile, source) if source else {}
-        cache.seek(0)
-        for page, (cfg, ctx, regions, arrays) in enumerate(jobs, 1):
-            progress.get()("compositing", offset + page - 1)
-            image = Image.open(io.BytesIO(pages[page - 1]))
-            for key in arrays:
-                ctx[key] = np.load(cache, allow_pickle=False)
-            ctx.input = image
-            await apply_translations(engine, cfg, ctx, regions, translations, profile)
-            if ctx.text_regions:
-                completed = await engine._complete_translation_pipeline(ctx, cfg)
-                image = completed.result
-            with result.open(f"{offset + page:04d}.png", "w") as dest:
-                image.save(dest, "PNG")
-            ctx.clear()
-    return len(source)
+async def finish_serial(engine, profile, result, group, cache, translations):
+    for i in range(len(group.jobs)):
+        page = group.offset + i + 1
+        progress.get()("compositing", page - 1)
+        cfg, ctx = group.restore(i, cache)
+        image = ctx.input
+        await apply_translations(engine, cfg, ctx, ctx.by_id, translations, profile)
+        if ctx.text_regions:
+            completed = await engine._complete_translation_pipeline(ctx, cfg)
+            image = completed.result
+        with result.open(f"{page:04d}.png", "w") as dest:
+            image.save(dest, "PNG")
+        ctx.clear()
 
 
 def run(executor, pages, data, profile, workdir):

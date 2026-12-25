@@ -43,6 +43,193 @@ from PIL import Image
 from manga_translator.rknpu import jobs
 
 
+class PipelineTests(unittest.TestCase):
+    def setUp(self):
+        from manga_translator.rknpu import chapter
+        self.chapter = chapter
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.workdir = tmp.name
+        self.profile = chapter.Profile(batch_limit=2)
+        self.events = []
+        self.pages = []
+        for i in range(1, 7):
+            buf = io.BytesIO()
+            Image.new("RGB", (16, 16), (i, 0, 0)).save(buf, "PNG")
+            self.pages.append(buf.getvalue())
+
+    async def _translate_until_translation(self, image, cfg):
+        import numpy as np
+        from manga_translator.utils.generic import Context
+        i = image.getpixel((0, 0))[0]
+        self.events.append(("prepare", i))
+        return Context(img_rgb=np.array(image), text_regions=[SimpleNamespace(text=str(i))])
+
+    async def _apply_post_translation_processing(self, ctx, cfg):
+        return ctx.text_regions
+
+    async def _complete_translation_pipeline(self, ctx, cfg):
+        i = ctx.input.getpixel((0, 0))[0]
+        self.assertEqual(ctx.img_rgb[0, 0, 0], i)
+        self.assertEqual(ctx.text_regions[0].translation, "T" + str(i))
+        self.events.append(("finish", i))
+        ctx.result = ctx.input
+        return ctx
+
+    async def translate(self, profile, source):
+        import asyncio
+        await asyncio.sleep(.04)
+        return {k: "T" + v for k, v in source.items()}
+
+    def process(self, pages):
+        import asyncio
+        import zipfile
+        out = io.BytesIO()
+        counts = asyncio.run(self.chapter.process(self, pages, self.profile, self.workdir, out))
+        with zipfile.ZipFile(out) as archive:
+            self.assertEqual(archive.namelist(), [f"{i+1:04d}.png" for i in range(len(pages))])
+        return counts
+
+    def test_three_groups_reuse_pixels_and_ids(self):
+        with patch.object(self.chapter, "translate_once", self.translate):
+            self.assertEqual(self.process(self.pages), (6, 3))
+        self.assertLess(self.events.index(("prepare", 3)), self.events.index(("finish", 1)))
+        for phase in ("prepare", "finish"):
+            self.assertEqual([i for name, i in self.events if name == phase], list(range(1, 7)))
+
+    def test_priority_after_current_page(self):
+        original = self._translate_until_translation
+        replied = Event()
+
+        async def prepare(image, cfg):
+            ctx = await original(image, cfg)
+            if ctx.text_regions[0].text == "3":
+                self.assertTrue(replied.wait(3))
+                time.sleep(.03)
+            return ctx
+
+        async def reply(profile, source):
+            data = await self.translate(profile, source)
+            replied.set()
+            return data
+
+        with patch.object(self, "_translate_until_translation", prepare), patch.object(
+                self.chapter, "translate_once", reply):
+            self.process(self.pages[:4])
+        self.assertLess(self.events.index(("finish", 2)), self.events.index(("prepare", 4)))
+
+    def test_parallel_preview_reuses_lanes_and_respects_order(self):
+        from contextlib import ExitStack
+        from unittest.mock import AsyncMock
+        from manga_translator import detection, inpainting, ocr
+        import numpy as np
+
+        self.profile.batch_limit = 3
+        lanes = self.chapter.resident.Residents(None)
+        ready = Event()
+
+        async def detect(cfg, ctx):
+            i = ctx.input.getpixel((0, 0))[0]
+            self.events.append(("prepare", i))
+            if i == 4:
+                ready.set()
+            return [object()], None, np.zeros((16, 16), dtype=np.uint8)
+
+        async def merge(cfg, ctx):
+            return [SimpleNamespace(text=str(ctx.input.getpixel((0, 0))[0]))]
+
+        async def render(cfg, ctx):
+            i = ctx.input.getpixel((0, 0))[0]
+            self.events.append(("finish", i))
+            self.assertEqual(int(ctx.img_rgb[0, 0, 0]), i)
+            self.assertEqual(ctx.text_regions[0].translation, "T" + str(i))
+            return ctx.img_rgb
+
+        async def translate(profile, source):
+            self.assertTrue(ready.wait(5))
+            return {k: "T" + v for k, v in source.items()}
+
+        self._run_detection = detect
+        self._run_ocr = AsyncMock(return_value=[object()])
+        self._run_textline_merge = merge
+        self._run_inpainting = AsyncMock(return_value=None)
+        self._run_text_rendering = render
+        self._revert_upscale = AsyncMock(side_effect=lambda cfg, ctx: ctx)
+        with ExitStack() as stack:
+            lanes.workers = [stack.enter_context(ThreadPoolExecutor(1)) for _ in range(3)]
+            stack.enter_context(patch.object(detection, "get_detector"))
+            stack.enter_context(patch.object(inpainting, "get_inpainter"))
+            stack.enter_context(patch.object(ocr, "prepare"))
+            stack.enter_context(patch.object(self.chapter, "translate_once", translate))
+            token = self.chapter.resident.current.set(lanes)
+            stack.callback(self.chapter.resident.current.reset, token)
+            self.assertEqual(self.process(self.pages), (6, 2))
+        self.assertEqual(sorted(i for k, i in self.events if k == "prepare"), list(range(1, 7)))
+        self.assertEqual([i for k, i in self.events if k == "finish"], list(range(1, 7)))
+
+    def test_cancel_active_translation_drains_network(self):
+        import asyncio
+        from concurrent.futures import CancelledError
+
+        job = jobs.Job("batch", self.pages[:2], self.workdir)
+        self.addCleanup(job.close)
+        job.next_batch = lambda: None
+        network_done = Event()
+
+        async def waiting(profile, source):
+            job.stop.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                network_done.set()
+
+        active = self.chapter.active_batch.set(job)
+        progress = self.chapter.progress.set(job.update)
+        try:
+            with patch.object(self.chapter, "translate_once", waiting):
+                with self.assertRaises(CancelledError):
+                    self.process(self.pages[:2])
+            self.assertTrue(network_done.is_set())
+            self.assertFalse(any(k == "finish" for k, _ in self.events))
+        finally:
+            self.chapter.active_batch.reset(active)
+            self.chapter.progress.reset(progress)
+
+    def test_translation_error_stops_before_next_group(self):
+        with patch.object(self.chapter, "translate_once", side_effect=ValueError("bad response")) as call:
+            with self.assertRaisesRegex(ValueError, "bad response"):
+                self.process(self.pages)
+        self.assertEqual(call.await_count, 1)
+        self.assertFalse(any(k == "finish" for k, _ in self.events))
+
+    def test_next_job_preview_and_cancellation(self):
+        for cancel in (False, True):
+            self.events.clear()
+            target = jobs.Job("batch", self.pages[2:4], self.workdir)
+            target.version, target.limit = 1, 2
+            target.next_batch = lambda: None
+            active = self.chapter.active_batch
+            settings = jobs.settings.current.set({"version": 1})
+            token = active.set(SimpleNamespace(next_batch=lambda: target, take_preview=lambda *args: None))
+            try:
+                with patch.object(self.chapter, "translate_once", self.translate):
+                    self.process(self.pages[:2])
+                    self.assertIsNotNone(target.preview)
+                    self.assertEqual(target.source.tell(), 0)
+                    if cancel:
+                        target.stop.set()
+                        target.close()
+                        self.assertIsNone(target.preview)
+                    else:
+                        active.set(target)
+                        self.process(self.pages[2:4])
+                        self.assertEqual([i for k, i in self.events if k == "prepare"], [1, 2, 3, 4])
+            finally:
+                active.reset(token)
+                jobs.settings.current.reset(settings)
+                target.close()
+
+
 class JobTests(unittest.TestCase):
     def test_suwayomi_docs(self):
         from manga_translator.rknpu import chapter, suwayomi, suwayomi_docs

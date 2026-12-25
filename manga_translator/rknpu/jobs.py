@@ -28,6 +28,8 @@ class Job:
         self.completed = 0
         self.stop = threading.Event()
         self.output = None
+        self.preview = None
+        self.guard = threading.Lock()
         self.sizes = [len(p) for p in pages]
         self.source = tempfile.TemporaryFile(dir=workdir)
         try:
@@ -44,16 +46,60 @@ class Job:
         if completed is not None:
             self.completed = completed
 
+    def preview_group(self, profile, lanes):
+        if self.kind != "batch" or self.version != settings.current.get().get("version", 0):
+            return None
+        with self.guard:
+            if self.stop.is_set() or self.source.closed:
+                return None
+            reader = os.fdopen(os.dup(self.source.fileno()), "rb")
+        # pread leaves the queued job's file offset intact.
+        with reader:
+            pages, offset = [], 0
+            for n in self.sizes[:self.limit]:
+                pages.append(os.pread(reader.fileno(), n, offset))
+                offset += n
+        if lanes:
+            sizes = []
+            for raw in pages:
+                with Image.open(io.BytesIO(raw)) as im:
+                    sizes.append(im.size)
+            if not chapter.resident.eligible(profile, sizes, warm=True):
+                return None
+        return chapter.Group(0, pages)
+
+    def save_preview(self, group, cache, parallel):
+        with self.guard:
+            if self.stop.is_set():
+                return
+            cache.flush()
+            self.preview = (group.jobs, group.source, os.fdopen(os.dup(cache.fileno()), "r+b"), parallel)
+            self.stage = "prefetched"
+
+    def take_preview(self, group, parallel):
+        if self.preview is None:
+            return None
+        jobs, source, cache, mode = self.preview
+        self.preview = None
+        if mode != parallel:
+            cache.close()
+            return None
+        group.jobs, group.source = jobs, source
+        cache.seek(0, os.SEEK_END)
+        return cache
+
     def execute(self, executor, data, profile, workdir):
         self.status = "running"
         self.update("loading")
         pages = [self.source.read(n) for n in self.sizes]
         self.source.close()
         if self.kind == "batch":
+            batch = chapter.active_batch.set(self)
             token = chapter.progress.set(self.update)
             try:
                 self.output, *_ = chapter.run(executor, pages, data, profile, workdir)
             finally:
+                chapter.active_batch.reset(batch)
                 chapter.progress.reset(token)
             self.mime, self.name = "application/zip", "chapter.zip"
         else:
@@ -77,7 +123,11 @@ class Job:
         self.completed = len(pages)
 
     def close(self):
-        self.source.close()
+        with self.guard:
+            self.source.close()
+            if self.preview:
+                self.preview[2].close()
+                self.preview = None
         if self.output is not None:
             self.output.close()
 
@@ -110,7 +160,7 @@ def mount(app, executor, workdir):
 
     def finish(job, future):
         slots.release()
-        job.source.close()
+        job.next_batch = None
         if future.cancelled() or job.stop.is_set():
             job.status = "cancelled"
         elif future.exception():
@@ -149,6 +199,10 @@ def mount(app, executor, workdir):
                 return Job(kind, pages, workdir)
 
             job = await asyncio.to_thread(prepare)
+            job.version = data.get("version", 0)
+            job.limit = profile.batch_limit
+            job.next_batch = lambda: next((j for j in records.copy().values()
+                                           if j.status == "queued" and j is not job), None)
             loop = asyncio.get_running_loop()
             job.future = executor.pool.submit(job.execute, executor, data, profile, workdir)
         except BaseException:
