@@ -16,6 +16,7 @@
 | 同步单页、整话、仅放大 | `POST /translate/single`、`POST /translate/batch`、`POST /upscale` |
 | 异步单页和整话 | `POST /translate/jobs/single`、`POST /translate/jobs/batch` |
 | 任务管理与进度查询 | `/settings/jobs`、`GET /translate/jobs/{id}` |
+| [前置代理优先级协议](docker/rknpu/SUWAYOMI_PRIORITY.md) | 提交时可传 `priority`，排队时可用 `PATCH /translate/jobs/{id}/priority` 调级 |
 
 ## 快速开始
 

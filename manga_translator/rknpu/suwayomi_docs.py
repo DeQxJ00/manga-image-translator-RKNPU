@@ -14,14 +14,17 @@ TRANSLATE_SINGLE = (SINGLE + " 使用 OpenAI 兼容服务时，连续提交的�
 BATCH = ("使用多个 images 字段按提交顺序上传，或上传一个 ZIP / CBZ，按路径自然排序。两种方式只能选一种。"
          "上传请求和解压后图片总量分别不超过 128 MiB。整话需要已配置的 OpenAI 兼容服务。"
          "每组有文字时合并翻译一次，无文字则跳过翻译。")
+PRIORITY = (" 可选 priority 默认 3。数字越小越优先，同级按原始入队顺序启动。"
+            "可在整话安全边界抢占低优先级异步整话。只在 queued 时允许修改。")
 OPS = {
     ("post", "/translate/single"): (SYNC, "翻译单页", TRANSLATE_SINGLE + " 依次执行可选放大、检测、识别、翻译、修复和排版。"),
     ("post", "/upscale"): (SYNC, "仅放大图片", SINGLE + " 按原图宽高判断是否放大，不调用 OCR 或翻译服务。"),
     ("post", "/translate/batch"): (SYNC, "翻译整话并下载 ZIP", BATCH),
-    ("post", "/translate/jobs/single"): (ASYNC, "提交单页翻译", TRANSLATE_SINGLE),
-    ("post", "/translate/jobs/batch"): (ASYNC, "提交整话翻译", BATCH),
+    ("post", "/translate/jobs/single"): (ASYNC, "提交单页翻译", TRANSLATE_SINGLE + PRIORITY),
+    ("post", "/translate/jobs/batch"): (ASYNC, "提交整话翻译", BATCH + PRIORITY +
+                                    " 逐页处理每页检查，三核并行每轮最多 3 页后检查。暂停保留进度并自动恢复。"),
     ("get", "/translate/jobs"): (MANAGE, "列出异步任务", "按提交时间倒序列出所有客户端的异步任务，不含同步接口和原版 Web 任务。"),
-    ("get", "/translate/jobs/{id}"): (MANAGE, "查询进度", "建议每 2 秒查询一次。completed 可下载，failed 和 cancelled 已结束。"),
+    ("get", "/translate/jobs/{id}"): (MANAGE, "查询进度", "建议每 2 秒查询一次。paused 表示整话让出设备，保留 stage 和页数，继续轮询相同 id。completed 可下载，failed 和 cancelled 已结束。"),
     ("get", "/translate/jobs/{id}/result"): (MANAGE, "下载结果", "单页返回译图或无译文时的原图，整话返回 ZIP。过期前可重复下载。"),
     ("patch", "/translate/jobs/{id}/priority"): (MANAGE, "修改排队优先级", "仅 queued 任务可改。数字越小越优先，同级保留原始入队顺序。返回更新后的任务。"),
     ("post", "/translate/jobs/{id}/cancel"): (MANAGE, "取消任务", "排队任务直接取消，正在执行的任务在后续进度检查点停止。请轮询至 cancelled。"),
@@ -31,14 +34,14 @@ JOB = {"type": "object", "required": ["id", "kind", "status", "stage", "pages_co
                                       "queue_position", "priority", "preempted", "elapsed_seconds"], "properties": {
     "id": {"type": "string", "example": "c452fb07eabb49fe99e87c4e27241e63"},
     "kind": {"type": "string", "enum": ["single", "batch"]},
-    "status": {"type": "string", "enum": ["queued", "running", "cancelling", "completed", "failed", "cancelled"]},
-    "stage": {"type": "string", "description": "当前处理阶段或任务状态。单页 waiting_render 表示译文已返回，等待合成。paused 表示在步骤间暂停，优先合成另一页。", "example": "queued"},
+    "status": {"type": "string", "enum": ["queued", "running", "paused", "cancelling", "completed", "failed", "cancelled"]},
+    "stage": {"type": "string", "description": "当前处理阶段或任务状态。单页 waiting_render 表示译文已返回，等待合成。单页 stage=paused 表示在步骤间让出设备，status 仍为 running。整话 status=paused 时保留原阶段。", "example": "queued"},
     "pages_completed": {"type": "integer", "description": "已合成页数", "example": 0},
     "pages_total": {"type": "integer", "description": "总页数", "example": 1},
     "priority": {"type": "integer", "minimum": 0, "maximum": 3, "default": 3},
-    "preempted": {"type": "boolean", "description": "当前是否被高优先级任务暂停"},
+    "preempted": {"type": "boolean", "description": "仅 status=paused 时为 true，恢复后为 false"},
     "queue_position": {"type": "integer", "description": "仅异步队列，从 1 开始，非排队时为 0", "example": 1},
-    "elapsed_seconds": {"type": "number", "description": "从提交开始计时，含排队时间", "example": 0.01},
+    "elapsed_seconds": {"type": "number", "description": "从提交开始计时，含排队和暂停时间", "example": 0.01},
 }}
 JOB_REF = {"$ref": "#/components/schemas/TranslationJob"}
 IMAGES = ("image/png", "image/jpeg", "image/webp")
@@ -128,9 +131,9 @@ def mount(app):
     def specification():
         routes = [r for r in app.routes if any((m.lower(), r.path) in OPS for m in getattr(r, "methods", ()))]
         schema = get_openapi(
-            title="Suwayomi API · RKNPU", version="1.0", routes=routes,
+            title="Suwayomi API · RKNPU", version="1.1", routes=routes,
             description=("[服务设置](/settings/api) · [异步任务](/settings/jobs) · [完整 API](/docs)\n\n"
-                         "单页图片转换规则使用同步接口。整话建议异步提交，取得 id 后查询进度，再下载结果。"
+                         "前置代理可异步提交单页或整话，按 id 调整排队优先级、查询进度并下载结果。同步接口不接受优先级。"
                          "任务结束 60 分钟后清理，服务重启会清空任务。\n\n"
                          "调试会执行真实请求，可能调用付费翻译服务。仅在可信局域网使用，所有客户端共享异步任务。"))
         schema["components"]["schemas"]["TranslationJob"] = JOB

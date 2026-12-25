@@ -30,13 +30,13 @@ curl -f -D - -F 'image=@input/22.jpg' http://127.0.0.1:8765/upscale -o upscaled.
 
 ### 连续单页
 
-使用 OpenAI 兼容服务时，`/translate/single` 和 `/translate/jobs/single` 共享单页队列。相同设置版本的连续单页按入队顺序启动。等待远程译文时，最多提前处理下一张，最多两页同时在途。每页使用独立的翻译请求、上下文和结果，按各自完成时间返回。客户端逐张等待结果再提交时没有重叠收益。
+使用 OpenAI 兼容服务时，`/translate/single` 和 `/translate/jobs/single` 共享单页队列。相同设置版本的连续单页可重叠处理。异步任务按优先级启动，同级按入队顺序。等待远程译文时，最多提前处理下一张，最多两页同时在途。每页使用独立的翻译请求、上下文和结果，按各自完成时间返回。客户端逐张等待结果再提交时没有重叠收益。
 
-模型仍轮流使用 NPU。译文返回后，另一页会在放大、检测、OCR、文本合并等步骤之间让出设备，因此首张返回有时会稍晚。异步单页的 `status` 仍为 `running`，`stage` 中的 `waiting_render` 表示译文已返回、等待合成，`paused` 表示暂停前处理，稍后自动继续。遇到整话、仅放大或其他已提交到板端执行器的任务时结束本段单页调度，后续单页不跨过这些任务。
+模型仍轮流使用 NPU。同级或更高优先级的译文返回后，另一页会在放大、检测、OCR、文本合并等步骤之间让出设备，因此首张返回有时会稍晚。异步单页的 `status` 仍为 `running`，`stage` 中的 `waiting_render` 表示译文已返回、等待合成，`paused` 表示暂停前处理，稍后自动继续。整话不会与单页同时推理。高优先级异步单页可以在低优先级异步整话暂停期间继续使用上述优化。同步整话、仅放大和原版 Web 不参与优先级抢占。
 
 ### 整话翻译
 
-等待远程译文期间，板端会预处理同一请求的下一组。异步整话到达最后一组时，还会检查排队的下一个异步任务。若也是整话、设置版本相同且运行模式兼容，可复用其提前完成的放大、检测、OCR 和文本合并。客户端应在当前任务结束前提交下一话，队列为空时无法提前处理。单页接口不参与此调度。
+等待远程译文期间，板端会预处理同一请求的下一组。异步整话到达最后一组时，还会检查排队的下一个异步任务。若也是同优先级整话、设置版本相同且运行模式兼容，可复用其提前完成的放大、检测、OCR 和文本合并。客户端应在当前任务结束前提交下一话，队列为空时无法提前处理。单页不参与整话分组预处理。
 
 只预处理后一组，串行模式每次一页，三核模式每次最多三页。译文返回后，三核模式在放大、检测、OCR、合并之间检查并保存中间结果，逐页模式等当前页预处理结束，随后优先修复和排版。每组单独请求翻译，保持页码与 ZIP 顺序。提前处理的像素和蒙版缓存在结果目录的匿名临时文件中，请预留磁盘空间。异步进度中的 `prefetching` 表示正在等待译文并预处理下一组，`prefetched` 表示队列中的任务已提前处理部分或全部首组页面。已完成页数只统计合成结果。
 
@@ -179,15 +179,16 @@ curl -F "image=@22.jpg" -F 'config={"translator":{"translator":"custom_openai","
 
 | 方法与路径 | 行为 |
 |---|---|
-| POST /translate/jobs/single | multipart 上传一个 image |
-| POST /translate/jobs/batch | 多个 images 或一个 archive，支持可选 batch_limit，与同步整话限制相同 |
+| POST /translate/jobs/single | multipart 上传一个 image，可选 priority |
+| POST /translate/jobs/batch | 多个 images 或一个 archive，可选 batch_limit 和 priority，图片限制与同步整话相同 |
 | GET /translate/jobs | 最新提交在前 |
-| GET /translate/jobs/{id} | 查询状态、阶段和页数 |
+| GET /translate/jobs/{id} | 查询状态、阶段、页数、优先级、队列位置及抢占状态 |
+| PATCH /translate/jobs/{id}/priority | JSON `{"priority":0}`，仅 queued 可调，成功返回更新后的任务 |
 | GET /translate/jobs/{id}/result | 下载图片或 ZIP，未完成返回 409 |
 | POST /translate/jobs/{id}/cancel | 取消排队任务，运行中的任务在后续进度检查点停止 |
 | DELETE /translate/jobs/{id} | 删除已结束的任务及结果 |
 
-提交成功返回 HTTP 202 和包含 `id` 的 JSON。获得 ID 后即可断开。建议每 2 秒查询一次，直到 `status` 为 `completed`、`failed` 或 `cancelled`。其他状态包括 `queued`、`running`、`cancelling`。仅 completed 可以下载。无译文的单页返回原图。
+提交成功返回 HTTP 202 和包含 `id` 的 JSON。获得 ID 后即可断开。建议每 2 秒查询一次，直到 `status` 为 `completed`、`failed` 或 `cancelled`。其他状态包括 `queued`、`running`、`paused`、`cancelling`。仅 completed 可以下载。无译文的单页返回原图。
 
 ```bash
 base=http://127.0.0.1:8765/translate/jobs
@@ -199,4 +200,8 @@ curl -f "$base/$id"
 curl -f "$base/$id/result" -o chapter.zip
 ```
 
-`queue_position` 从 1 开始，仅计算异步队列，非排队任务为 0。`stage` 是当前阶段，`pages_completed` 和 `pages_total` 为已合成及总页数，`elapsed_seconds` 包含排队时间。最多同时接收 11 个未结束任务，满额返回 429。任务结束 60 分钟后自动清理，服务重启后记录及结果丢失。不存在或已过期返回 404。
+`queue_position` 从 1 开始，仅计算异步队列，非排队任务为 0。`stage` 是当前阶段，`pages_completed` 和 `pages_total` 为已合成及总页数，`elapsed_seconds` 包含排队和暂停时间。最多同时接收 11 个未结束任务，满额返回 429。任务结束 60 分钟后自动清理，服务重启后记录及结果丢失。不存在或已过期返回 404。
+
+#### 异步优先级与恢复
+
+`priority` 为 0 当前阅读、1 预载、2 阅读触发整话补齐、3 手动或下载后翻译（默认）。数值越小越先启动，同级按首次入队顺序。高优先级任务可在逐页或最多 3 页的并行处理边界抢占低优先级异步整话。暂停时 `status=paused`、`preempted=true`，阶段和已合成页数保留。恢复后 `preempted=false`。若三核常驻模型无法重新分配，按单路 NPU 继续。提交、调级、轮询和错误处理示例见[前置代理对接协议](SUWAYOMI_PRIORITY.md)。

@@ -442,7 +442,20 @@ class JobTests(unittest.TestCase):
             paths = schema["paths"]
             self.assertEqual(sum(len(v) for v in paths.values()), 11)
             self.assertIn("application/json", paths["/translate/jobs/{id}/priority"]["patch"]["requestBody"]["content"])
-            self.assertIn("priority", schema["components"]["schemas"]["TranslationJob"]["required"])
+            models = schema["components"]["schemas"]
+            job = models["TranslationJob"]
+            self.assertTrue({"priority", "queue_position", "preempted"}.issubset(job["required"]))
+            self.assertIn("paused", job["properties"]["status"]["enum"])
+            update = paths["/translate/jobs/{id}/priority"]["patch"]
+            self.assertTrue({"200", "404", "409", "422"}.issubset(update["responses"]))
+            for kind in ("single", "batch"):
+                op = paths["/translate/jobs/" + kind]["post"]
+                form = op["requestBody"]["content"]["multipart/form-data"]["schema"]
+                body = models[form["$ref"].split("/")[-1]]
+                priority = body["properties"]["priority"]
+                self.assertNotIn("priority", body.get("required", []))
+                self.assertEqual([priority[k] for k in ("type", "minimum", "maximum", "default")],
+                                 ["integer", 0, 3, 3])
             self.assertNotIn("/unrelated", paths)
             self.assertNotIn("/translate", paths)
             self.assertIn("/unrelated", client.get("/openapi.json").json()["paths"])
