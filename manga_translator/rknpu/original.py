@@ -1,7 +1,7 @@
 """Run the upstream server with one in-process Rockchip executor."""
 import asyncio
 from contextvars import copy_context
-from concurrent.futures import ThreadPoolExecutor
+from copy import copy
 import logging
 
 import cv2
@@ -10,12 +10,26 @@ from manga_translator import MangaTranslator
 from server.main import app, executor_instances, RESULT_ROOT
 from . import settings, admin, suwayomi, chapter, resident, jobs, suwayomi_docs
 from .report import Report, active, save_report
+from .single import BoardPool
+
+
+class BoardTranslator(MangaTranslator):
+    turn = None
+
+    async def _dispatch_with_context(self, config, texts, ctx):
+        if self.turn is None:
+            return await super()._dispatch_with_context(config, texts, ctx)
+        # Release the board for this page's remote call only. Model preparation,
+        # postprocessing, rendering and saving all require ownership.
+        with self.turn.translating():
+            return await super()._dispatch_with_context(config, texts, ctx)
 
 
 class BoardExecutor:
     busy = False
     engine = None
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rockchip")
+    pool = BoardPool()
+    snapshot = None
 
     def __init__(self):
         self.residents = resident.Residents(self.pool)
@@ -27,7 +41,58 @@ class BoardExecutor:
         if self.engine is None:
             cv2.setNumThreads(1)
             self.runner = asyncio.Runner()
-            self.engine = MangaTranslator({"kernel_size": 3})
+            self.engine = BoardTranslator({"kernel_size": 3})
+
+    def submit_single(self, data, fn, *args, stage=None):
+        return self.pool.single(data["version"], self._single, data, fn, args, stage)
+
+    def _single(self, turn, data, fn, args, stage):
+        from ..translators import request_cache
+        self.ensure_engine()
+        # Keep model registries shared, but never share per-image history, hooks,
+        # async clients or the runner with a page suspended on network I/O.
+        worker = copy(self)
+        worker.engine = engine = copy(self.engine)
+        turn.stage = stage
+        engine.turn = turn
+        engine._progress_hooks = list(self.engine._progress_hooks)
+        engine._model_usage_timestamps = {}
+        engine._saved_image_contexts = {}
+        engine.all_page_translations = []
+        engine._original_page_texts = []
+        worker.snapshot = data
+        worker.version = data["version"]
+        cache = {}
+        token = request_cache.set(cache)
+        try:
+            with asyncio.Runner() as worker.runner:
+                try:
+                    return fn(worker, *args)
+                finally:
+                    for provider in cache.values():
+                        client = getattr(provider, "client", None)
+                        if client is not None:
+                            worker.runner.run(client.close())
+        finally:
+            request_cache.reset(token)
+
+    async def translate_single(self, request, data, image, config):
+        async def progress(state, finished):
+            pass
+
+        future = self.submit_single(data, BoardExecutor.run, image, config, progress)
+        result = asyncio.wrap_future(future)
+        try:
+            # The upstream web queue normally drops disconnected waiters.
+            while not future.running() and not future.done():
+                await asyncio.wait([result], timeout=0.25)
+                if not future.running() and not future.done() and await request.is_disconnected():
+                    if future.cancel():
+                        raise ConnectionError("Single-page client disconnected")
+            return await result
+        finally:
+            if not future.done():
+                future.cancel()
 
     def run(self, image, config, progress):
         if not 256 <= config.detector.detection_size <= 2560:
@@ -40,7 +105,7 @@ class BoardExecutor:
         self.ensure_engine()
         engine = self.engine
         engine._is_streaming_mode = getattr(config, "_web_frontend_optimized", False)
-        data = settings.read()
+        data = self.snapshot if self.snapshot is not None else settings.read()
         lab = getattr(config, "_lab", None)
         if lab:
             data["modes"].update(lab["modes"])
@@ -72,6 +137,8 @@ class BoardExecutor:
 
         async def track(state, finished):
             if not state.startswith("final_ready:"):
+                if engine.turn and state in ("upscaling", "detection", "ocr", "textline_merge", "translating"):
+                    engine.turn.checkpoint()
                 report.progress(state)
                 await progress(state, finished)
 

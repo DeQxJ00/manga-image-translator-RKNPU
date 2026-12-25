@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from typing import Optional, List
 
 import py3langid as langid
@@ -99,14 +100,18 @@ else:
         **OFFLINE_TRANSLATORS,
     }
 translator_cache = {}
+# Concurrent single-page requests own their provider clients and event loops.
+request_cache = ContextVar('translator_request_cache', default=None)
 
 def get_translator(key: Translator, *args, **kwargs) -> CommonTranslator:
     if key not in TRANSLATORS:
         raise ValueError(f'Could not find translator for: "{key}". Choose from the following: %s' % ','.join(TRANSLATORS))
-    if not translator_cache.get(key):
-        translator = TRANSLATORS[key]
-        translator_cache[key] = translator(*args, **kwargs)
-    return translator_cache[key]
+    cache = request_cache.get()
+    if cache is None:
+        cache = translator_cache
+    if not cache.get(key):
+        cache[key] = TRANSLATORS[key](*args, **kwargs)
+    return cache[key]
 
 if not worker_only():
     prepare_selective_translator(get_translator)

@@ -230,6 +230,116 @@ class PipelineTests(unittest.TestCase):
                 target.close()
 
 
+class SingleSchedulingTests(unittest.TestCase):
+    def test_same_version_overlaps_only_http_and_prioritizes_reply(self):
+        from manga_translator.rknpu.single import BoardPool
+        waiting, preparing = Event(), Event()
+        events = []
+
+        def first(turn):
+            turn.stage = lambda stage: waiting.set() if stage == "waiting_render" else None
+            events.append("first starts")
+            with turn.translating():
+                self.assertTrue(preparing.wait(3))
+            events.append("first renders")
+
+        def second(turn):
+            events.append("second starts")
+            preparing.set()
+            self.assertTrue(waiting.wait(3))
+            turn.checkpoint()
+            events.append("second resumes")
+
+        with BoardPool() as pool:
+            a = pool.single(1, first)
+            b = pool.single(1, second)
+            c = pool.single(1, lambda turn: events.append("third starts"))
+            for future in (a, b, c):
+                future.result(5)
+        self.assertEqual(events, ["first starts", "second starts", "first renders",
+                                  "second resumes", "third starts"])
+
+    def test_boundaries_and_cancelled_page(self):
+        from manga_translator.rknpu.single import BoardPool
+        events = []
+        blocked, release, crossed = Event(), Event(), Event()
+
+        def first(turn):
+            with turn.translating():
+                blocked.set()
+                self.assertTrue(release.wait(3))
+            events.append("first")
+
+        def record(turn, name):
+            crossed.set()
+            events.append(name)
+
+        for barrier in ("batch", "version"):
+            with self.subTest(barrier=barrier), BoardPool() as pool:
+                events.clear()
+                for flag in (blocked, release, crossed):
+                    flag.clear()
+                start_gate = Event()
+                start = pool.submit(start_gate.wait, 3)
+                a = pool.single(1, first)
+                self.assertTrue(pool.single(1, record, "cancelled").cancel())
+                if barrier == "batch":
+                    pool.submit(events.append, "batch")
+                b = pool.single(1 if barrier == "batch" else 2, record, "last")
+                # Both pages are queued before the board is released.
+                start_gate.set()
+                start.result(5)
+                self.assertTrue(blocked.wait(3))
+                self.assertFalse(crossed.wait(.05))
+                release.set()
+                a.result(5)
+                b.result(5)
+                self.assertEqual(events, ["first", "batch", "last"] if barrier == "batch"
+                                 else ["first", "last"])
+
+    def test_two_in_flight_and_failure_releases_board(self):
+        from manga_translator.rknpu.single import BoardPool
+        first, second, release, third = Event(), Event(), Event(), Event()
+
+        def page(turn, entered):
+            with turn.translating():
+                entered.set()
+                self.assertTrue(release.wait(3))
+                if entered is first:
+                    raise ValueError("provider failed")
+            return 42
+
+        with BoardPool() as pool:
+            a = pool.single(1, page, first)
+            self.assertTrue(first.wait(3))
+            b = pool.single(1, page, second)
+            c = pool.single(1, lambda turn: third.set())
+            self.assertTrue(second.wait(3))
+            self.assertFalse(third.wait(.05))
+            release.set()
+            with self.assertRaisesRegex(ValueError, "provider failed"):
+                a.result(5)
+            self.assertEqual(b.result(5), 42)
+            c.result(5)
+            self.assertTrue(third.is_set())
+
+    def test_request_provider_cache_is_local(self):
+        from manga_translator import translators
+        key = object()
+        with patch.dict(translators.TRANSLATORS, {key: object}):
+            for _ in range(2):
+                token = translators.request_cache.set({})
+                try:
+                    current = translators.get_translator(key)
+                    self.assertIs(current, translators.get_translator(key))
+                    self.assertNotIn(key, translators.translator_cache)
+                    if _:
+                        self.assertIsNot(previous, current)
+                    previous = current
+                finally:
+                    translators.request_cache.reset(token)
+
+
 class JobTests(unittest.TestCase):
     def test_suwayomi_docs(self):
         from manga_translator.rknpu import chapter, suwayomi, suwayomi_docs

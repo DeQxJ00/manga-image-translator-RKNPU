@@ -2,7 +2,7 @@
 
 **实测环境** 为 Radxa ROCK 5B（Rockchip RK3588）、Linux ARM64 和 Docker。详见[单核与三核板端测试](../../README.md#rock-5b-实测)。其他开发板和芯片的兼容性尚未验证。
 
-服务直接加载原项目的 `server/index.html`、`server/main.py`、任务队列和 `MangaTranslator`。单个进程内的执行器串行处理图片，检测、OCR 和 AOT 调用 RKNN。页面脚本、样式与图标沿用上游 CDN，浏览器需要能访问这些资源。
+服务直接加载原项目的 `server/index.html`、`server/main.py`、任务队列和 `MangaTranslator`。单个进程内的执行器串行调度板端推理，检测、OCR 和 AOT 调用 RKNN。页面脚本、样式与图标沿用上游 CDN，浏览器需要能访问这些资源。
 
 ## Suwayomi API
 
@@ -27,6 +27,12 @@ curl -f -D - -F 'image=@input/22.jpg' http://127.0.0.1:8765/upscale -o upscaled.
 ```
 
 仅上传静态 JPEG、PNG 或 WebP，最多 16 MiB、1200 万像素、单边 8192 像素。放大后上限为 1600 万像素。合法图片处理成功时返回 PNG。没有可翻译文本、缺少翻译配置或处理失败时原样返回上传文件。响应头 `X-Suwayomi-Result` 区分 translated、upscaled、no-text、unchanged、not-configured 和 fallback，`X-Elapsed-Ms` 表示服务端耗时。无效或不受支持的上传会返回 4xx。
+
+### 连续单页
+
+使用 OpenAI 兼容服务时，`/translate/single` 和 `/translate/jobs/single` 共享单页队列。相同设置版本的连续单页按入队顺序启动。等待远程译文时，最多提前处理下一张，最多两页同时在途。每页使用独立的翻译请求、上下文和结果，按各自完成时间返回。客户端逐张等待结果再提交时没有重叠收益。
+
+模型仍轮流使用 NPU。译文返回后，另一页会在放大、检测、OCR、文本合并等步骤之间让出设备，因此首张返回有时会稍晚。异步单页的 `status` 仍为 `running`，`stage` 中的 `waiting_render` 表示译文已返回、等待合成，`paused` 表示暂停前处理，稍后自动继续。遇到整话、仅放大或其他已提交到板端执行器的任务时结束本段单页调度，后续单页不跨过这些任务。
 
 ### 整话翻译
 

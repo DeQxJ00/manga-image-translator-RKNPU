@@ -204,7 +204,11 @@ def mount(app, executor, workdir):
             job.next_batch = lambda: next((j for j in records.copy().values()
                                            if j.status == "queued" and j is not job), None)
             loop = asyncio.get_running_loop()
-            job.future = executor.pool.submit(job.execute, executor, data, profile, workdir)
+            if kind == "single" and profile.translator in settings.CHAT and hasattr(executor, "submit_single"):
+                job.future = executor.submit_single(
+                    data, job.execute, data, profile, workdir, stage=lambda value: setattr(job, "stage", value))
+            else:
+                job.future = executor.pool.submit(job.execute, executor, data, profile, workdir)
         except BaseException:
             slots.release()
             if job:

@@ -9,14 +9,16 @@ SYNC = "同步处理"
 ASYNC = "异步提交"
 MANAGE = "任务管理"
 SINGLE = "上传一张静态 JPEG、PNG 或 WebP。文件上限 16 MiB，最多 1200 万像素，单边最多 8192 像素。"
+TRANSLATE_SINGLE = (SINGLE + " 使用 OpenAI 兼容服务时，连续提交的同步和异步单页可在等待译文时提前处理下一张。"
+                    "每页独立翻译，最多两页同时在途，返回顺序可能与提交顺序不同。整话任务不参与此优化。")
 BATCH = ("使用多个 images 字段按提交顺序上传，或上传一个 ZIP / CBZ，按路径自然排序。两种方式只能选一种。"
          "上传请求和解压后图片总量分别不超过 128 MiB。整话需要已配置的 OpenAI 兼容服务。"
          "每组有文字时合并翻译一次，无文字则跳过翻译。")
 OPS = {
-    ("post", "/translate/single"): (SYNC, "翻译单页", SINGLE + " 依次执行可选放大、检测、识别、翻译、修复和排版。"),
+    ("post", "/translate/single"): (SYNC, "翻译单页", TRANSLATE_SINGLE + " 依次执行可选放大、检测、识别、翻译、修复和排版。"),
     ("post", "/upscale"): (SYNC, "仅放大图片", SINGLE + " 按原图宽高判断是否放大，不调用 OCR 或翻译服务。"),
     ("post", "/translate/batch"): (SYNC, "翻译整话并下载 ZIP", BATCH),
-    ("post", "/translate/jobs/single"): (ASYNC, "提交单页翻译", SINGLE),
+    ("post", "/translate/jobs/single"): (ASYNC, "提交单页翻译", TRANSLATE_SINGLE),
     ("post", "/translate/jobs/batch"): (ASYNC, "提交整话翻译", BATCH),
     ("get", "/translate/jobs"): (MANAGE, "列出异步任务", "按提交时间倒序列出所有客户端的异步任务，不含同步接口和原版 Web 任务。"),
     ("get", "/translate/jobs/{id}"): (MANAGE, "查询进度", "建议每 2 秒查询一次。completed 可下载，failed 和 cancelled 已结束。"),
@@ -29,7 +31,7 @@ JOB = {"type": "object", "required": ["id", "kind", "status", "stage", "pages_co
     "id": {"type": "string", "example": "c452fb07eabb49fe99e87c4e27241e63"},
     "kind": {"type": "string", "enum": ["single", "batch"]},
     "status": {"type": "string", "enum": ["queued", "running", "cancelling", "completed", "failed", "cancelled"]},
-    "stage": {"type": "string", "description": "当前处理阶段或任务状态", "example": "queued"},
+    "stage": {"type": "string", "description": "当前处理阶段或任务状态。单页 waiting_render 表示译文已返回，等待合成。paused 表示在步骤间暂停，优先合成另一页。", "example": "queued"},
     "pages_completed": {"type": "integer", "description": "已合成页数", "example": 0},
     "pages_total": {"type": "integer", "description": "总页数", "example": 1},
     "queue_position": {"type": "integer", "description": "仅异步队列，从 1 开始，非排队时为 0", "example": 1},

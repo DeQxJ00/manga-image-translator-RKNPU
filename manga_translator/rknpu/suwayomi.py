@@ -157,7 +157,10 @@ def mount(app, executor):
                 if not settings.configured(data, profile.translator):
                     return reply("not-configured")
                 config = profile.translation(image.size)
-                ctx = await get_ctx(req, config, raw)
+                if profile.translator in settings.CHAT and hasattr(executor, "translate_single"):
+                    ctx = await executor.translate_single(req, data, image, config)
+                else:
+                    ctx = await get_ctx(req, config, raw)
                 if not ctx.text_regions:
                     return reply("no-text")
                 if not any((r.translation or "").strip() and r.translation.strip() != r.text.strip()
