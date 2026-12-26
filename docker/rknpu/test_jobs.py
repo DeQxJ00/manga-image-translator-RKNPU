@@ -496,6 +496,15 @@ class JobTests(unittest.TestCase):
             self.assertIn("/suwayomi/openapi.json", ui.text)
             schema = client.get("/suwayomi/openapi.json").json()
             paths = schema["paths"]
+            # The settings page uses each path for both its copy field and its trial POST.
+            import re
+            page = client.get("/settings/api").text
+            endpoints = dict(re.findall(r'id="([^"]+)" data-path="([^"]+)"', page))
+            trials = re.findall(r'data-test="([^"]+)"', page)
+            self.assertEqual({endpoints[key] for key in trials}, {"/translate/single", "/upscale"})
+            self.assertEqual(endpoints["chapter"], "/translate/batch")
+            for path in endpoints.values():
+                self.assertIn("post", paths[path])
             self.assertEqual(sum(len(v) for v in paths.values()), 11)
             self.assertIn("application/json", paths["/translate/jobs/{id}/priority"]["patch"]["requestBody"]["content"])
             models = schema["components"]["schemas"]
