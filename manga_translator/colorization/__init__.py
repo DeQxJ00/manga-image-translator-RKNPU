@@ -5,9 +5,11 @@ from ..config import Colorizer
 from ..rknpu import worker_only
 
 COLORIZERS = {}
-if not worker_only():
+if worker_only():
+    from .rknpu import MangaColorizationV2
+else:
     from .manga_colorization_v2 import MangaColorizationV2
-    COLORIZERS[Colorizer.mc2] = MangaColorizationV2
+COLORIZERS[Colorizer.mc2] = MangaColorizationV2
 colorizer_cache = {}
 
 def get_colorizer(key: Colorizer, *args, **kwargs) -> CommonColorizer:

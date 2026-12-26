@@ -18,6 +18,7 @@ SPECS = {
     "upscale/real": ("Real-ESRGAN x2plus ×2", "图像放大", ALL, "parallel", "22.jpg 并行 7.21s，融合 9.56s"),
     "upscale/video": ("AnimeVideo-v3 ×4", "图像放大", ALL, "parallel", "22.jpg 并行 1.05s，融合 1.82s"),
     "upscale/sr": ("4xESRGAN ×4", "图像放大", ALL, "parallel", "22.jpg 并行 26.36s，融合 40.39s"),
+    "mc2_320": ("Manga Colorization v2", "漫画上色", DUAL, "fused", "整页上色，单页三核融合。"),
     "default": ("DBNet / ResNet-34", "文字检测", ALL, "fused", "高清版 22.jpg 检测单核 4.35s，融合 3.59s。单图常只有一块"),
     "ctd": ("CTD", "文字检测", ALL, "parallel", "五页并行 2.55s，融合 4.93s"),
     "paddle": ("PaddleOCR", "文字检测", ["single", "parallel"], "parallel", "五页并行 3.26s，单核 7.02s。融合曾导致 NPU 挂起"),
@@ -86,7 +87,8 @@ def available_models():
     from .runtime import models
     from .diffusion import FILES
     from .lama import WEIGHTS
-    artifacts = {"ctd": "ctd", "craft": "craft", "paddle": "paddle", **{"lama_" + k: v for k, v in WEIGHTS.items()}}
+    artifacts = {"mc2": "mc2_320", "ctd": "ctd", "craft": "craft", "paddle": "paddle",
+                 **{"lama_" + k: v for k, v in WEIGHTS.items()}}
     result = [key for key, stem in artifacts.items() if (models() / (stem + ".rknn")).is_file()]
     if all((models() / "sd" / name).is_file() for name in FILES):
         result.append("sd")
