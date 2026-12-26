@@ -17,7 +17,7 @@ BATCH = ("使用多个 images 字段按提交顺序上传，或上传一个 ZIP 
 PRIORITY = (" 可选 priority 默认 3。数字越小越优先，同级按原始入队顺序启动。"
             "可在整话安全边界抢占低优先级异步整话。只在 queued 时允许修改。")
 OPS = {
-    ("post", "/translate/single"): (SYNC, "翻译单页", TRANSLATE_SINGLE + " 依次执行可选放大、检测、识别、翻译、修复和排版。"),
+    ("post", "/translate/single"): (SYNC, "翻译单页", TRANSLATE_SINGLE + " 依次执行可选上色、可选放大、检测、识别、翻译、修复和排版。"),
     ("post", "/upscale"): (SYNC, "仅放大图片", SINGLE + " 按原图宽高判断是否放大，不调用 OCR 或翻译服务。"),
     ("post", "/translate/batch"): (SYNC, "翻译整话并下载 ZIP", BATCH),
     ("post", "/translate/jobs/single"): (ASYNC, "提交单页翻译", TRANSLATE_SINGLE + PRIORITY),
@@ -25,7 +25,7 @@ OPS = {
                                     " 逐页处理每页检查，三核并行每轮最多 3 页后检查。暂停保留进度并自动恢复。"),
     ("get", "/translate/jobs"): (MANAGE, "列出异步任务", "按提交时间倒序列出所有客户端的异步任务，不含同步接口和原版 Web 任务。"),
     ("get", "/translate/jobs/{id}"): (MANAGE, "查询进度", "建议每 2 秒查询一次。paused 表示任务让出设备，保留 stage 和页数，继续轮询相同 id。completed 可下载，failed 和 cancelled 已结束。"),
-    ("get", "/translate/jobs/{id}/result"): (MANAGE, "下载结果", "单页返回译图或无译文时的原图，整话返回 ZIP。过期前可重复下载。"),
+    ("get", "/translate/jobs/{id}/result"): (MANAGE, "下载结果", "单页返回译图，无译文时返回已启用的上色图或原图，整话返回 ZIP。过期前可重复下载。"),
     ("patch", "/translate/jobs/{id}/priority"): (MANAGE, "修改排队优先级", "仅 queued 任务可改。数字越小越优先，同级保留原始入队顺序。返回更新后的任务。"),
     ("post", "/translate/jobs/{id}/cancel"): (MANAGE, "取消任务", "排队任务直接取消，正在执行的任务在后续进度检查点停止。请轮询至 cancelled。"),
     ("delete", "/translate/jobs/{id}"): (MANAGE, "删除任务和结果", "仅可删除已结束的任务。删除后无法恢复。"),
@@ -63,6 +63,10 @@ def document(schema, method, path, meta):
         ref = op["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
         body = schema["components"]["schemas"][ref.split("/")[-1]]
         fields = body["properties"]
+        if "colorizer" in fields:
+            field = fields["colorizer"]
+            field.update(next(x for x in field.pop("anyOf") if x["type"] != "null"))
+            op["description"] += " MC2 在放大前上色，缺少模型返回 422。开启后整话逐页处理，分组翻译不变。"
         if "priority" in fields:
             fields["priority"]["description"] = "0 当前阅读页，1 阅读预载，2 阅读触发整话补齐，3 手动或下载后翻译（默认）。同级按原始入队顺序启动。"
         if "images" in fields:
@@ -89,9 +93,9 @@ def document(schema, method, path, meta):
             responses["200"] = binary(ZIP, "按页序排列的 PNG 图片压缩包", headers)
         else:
             values = (["upscaled", "skipped-size"] if path == "/upscale" else
-                      ["translated", "not-configured", "no-text", "unchanged"])
+                      ["translated", "colorized", "not-configured", "no-text", "unchanged"])
             headers["X-Suwayomi-Result"] = {"schema": {"type": "string", "enum": values + ["fallback"]},
-                                            "description": "仅 translated 或 upscaled 表示已转换，其余返回原图。"}
+                                            "description": "translated、colorized 或 upscaled 表示已转换，其余返回原图。"}
             responses["200"] = binary(IMAGES, "成功转换为 PNG，跳过或处理异常时返回原图。请检查响应头。", headers)
     else:
         result = JOB_REF
@@ -131,7 +135,7 @@ def mount(app):
     def specification():
         routes = [r for r in app.routes if any((m.lower(), r.path) in OPS for m in getattr(r, "methods", ()))]
         schema = get_openapi(
-            title="Suwayomi API · RKNPU", version="1.1", routes=routes,
+            title="Suwayomi API · RKNPU", version="1.2", routes=routes,
             description=("[服务设置](/settings/api) · [异步任务](/settings/jobs) · [完整 API](/docs)\n\n"
                          "前置代理可异步提交单页或整话，按 id 调整排队优先级、查询进度并下载结果。同步接口不接受优先级。"
                          "任务结束 60 分钟后清理，服务重启会清空任务。\n\n"

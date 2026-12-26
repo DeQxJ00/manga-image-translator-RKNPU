@@ -19,7 +19,7 @@ from PIL import Image
 from starlette.background import BackgroundTask
 
 from . import settings, upscale, resident
-from .suwayomi import Profile
+from .suwayomi import ColorizerForm, Profile, translation_profile
 from .web import validate
 
 active_batch = ContextVar("active_batch", default=None)
@@ -122,6 +122,11 @@ class Group:
         self.source.update({key: r.text for key, r in regions.items()})
         saved = {}
         if cache is not None:
+            # A page with no changed translations still needs the colored
+            # original. Keep it on disk across remote waits and preemption.
+            if cfg.colorizer.colorizer == "mc2":
+                saved["img_colorized"] = cache.tell()
+                np.save(cache, np.asarray(ctx.img_colorized), allow_pickle=False)
             self.store(ctx, regions, saved, cache)
         self.jobs.append((cfg, ctx, regions, saved))
 
@@ -152,7 +157,8 @@ class Group:
             ctx.input = Image.open(io.BytesIO(self.pages[index]))
         for key, position in saved.items():
             cache.seek(position)
-            ctx[key] = np.load(cache, allow_pickle=False)
+            value = np.load(cache, allow_pickle=False)
+            ctx[key] = Image.fromarray(value) if key == "img_colorized" else value
         ctx.by_id = regions
         return cfg, ctx
 
@@ -403,7 +409,7 @@ async def finish_serial(engine, profile, result, group, cache, translations):
         page = group.offset + i + 1
         progress.get()("compositing", page - 1)
         cfg, ctx = group.restore(i, cache)
-        image = ctx.input
+        image = ctx.img_colorized if profile.colorizer == "mc2" else ctx.input
         await apply_translations(engine, cfg, ctx, ctx.by_id, translations, profile)
         if ctx.text_regions:
             completed = await engine._complete_translation_pipeline(ctx, cfg)
@@ -462,7 +468,8 @@ def mount(app, executor, workdir):
     @app.post("/translate/batch", tags=["Suwayomi"], response_class=StreamingResponse,
               responses={200: {"content": {"application/zip": {}}}})
     async def chapter(images: list[UploadFile] | None = None, archive: UploadFile | None = None,
-                      batch_limit: int | None = Form(None, ge=1, description="每次合并翻译的页数上限，取客户端和服务器较小值")):
+                      batch_limit: int | None = Form(None, ge=1, description="每次合并翻译的页数上限，取客户端和服务器较小值"),
+                      colorizer: ColorizerForm = None):
         """按顺序分组翻译整话，所有页合成一个 ZIP。batch_limit 不限制上传总页数。"""
         if bool(images) == bool(archive):
             raise HTTPException(422, "请提交多个 images 字段或一个 archive 压缩包")
@@ -471,7 +478,7 @@ def mount(app, executor, workdir):
         async with lock:
             start = perf_counter()
             data = settings.read()
-            profile = Profile(**data.get("suwayomi", {}))
+            profile = translation_profile(data, colorizer)
             if batch_limit is not None:
                 profile.batch_limit = min(profile.batch_limit, batch_limit)
             if archive:

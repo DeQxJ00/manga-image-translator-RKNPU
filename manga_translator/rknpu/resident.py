@@ -131,7 +131,10 @@ class Residents:
 
 
 def eligible(profile, sizes, warm=False):
-    if not (profile.page_parallel and (warm or min(len(sizes), profile.batch_limit) >= 3)
+    # MC2 uses the shared colorization stage before upscaling. Keep it
+    # out of the three resident detector lanes and their memory budget.
+    if not (profile.page_parallel and profile.colorizer == "none"
+            and (warm or min(len(sizes), profile.batch_limit) >= 3)
             and profile.detector == "default" and profile.detection_size == 1536
             and profile.ocr == "48px_ctc" and profile.inpainter == "default"
             and profile.pre_scale in ("off", "waifu2x")):

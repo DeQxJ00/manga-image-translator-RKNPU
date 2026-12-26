@@ -245,6 +245,34 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(call.await_count, 1)
         self.assertFalse(any(k == "finish" for k, _ in self.events))
 
+    def test_preview_respects_color_override(self):
+        target = jobs.Job("batch", self.pages, self.workdir)
+        self.addCleanup(target.close)
+        target.version, target.limit, target.colorizer = 1, 2, "mc2"
+        token = jobs.settings.current.set({"version": 1})
+        self.addCleanup(jobs.settings.current.reset, token)
+        self.assertIsNone(target.preview_group(self.profile, None))
+        self.profile.colorizer = "mc2"
+        self.assertIsNotNone(target.preview_group(self.profile, None))
+
+    def test_color_only_page_survives_chapter_cache(self):
+        import asyncio
+        import zipfile
+        from manga_translator.utils.generic import Context
+        self.profile.colorizer = "mc2"
+
+        async def prepare(image, cfg):
+            return Context(input=image, img_colorized=Image.new("RGB", image.size, "blue"),
+                           text_regions=[])
+
+        output = io.BytesIO()
+        self._translate_until_translation = prepare
+        counts = asyncio.run(self.chapter.process(self, self.pages[:1], self.profile, self.workdir, output))
+        self.assertEqual(counts, (0, 0))
+        with zipfile.ZipFile(output) as archive:
+            image = Image.open(io.BytesIO(archive.read("0001.png")))
+            self.assertEqual(image.getpixel((0, 0)), (0, 0, 255))
+
     def test_next_job_preview_and_cancellation(self):
         for cancel in (False, True):
             self.events.clear()
@@ -474,6 +502,12 @@ class JobTests(unittest.TestCase):
             job = models["TranslationJob"]
             self.assertTrue({"priority", "queue_position", "preempted"}.issubset(job["required"]))
             self.assertIn("paused", job["properties"]["status"]["enum"])
+            for path in ("/translate/single", "/translate/batch", "/translate/jobs/single", "/translate/jobs/batch"):
+                op = paths[path]["post"]
+                ref = op["requestBody"]["content"]["multipart/form-data"]["schema"]["$ref"]
+                form = models[ref.split("/")[-1]]
+                self.assertEqual(form["properties"]["colorizer"]["enum"], ["none", "mc2"])
+                self.assertNotIn("colorizer", form.get("required", []))
             update = paths["/translate/jobs/{id}/priority"]["patch"]
             self.assertTrue({"200", "404", "409", "422"}.issubset(update["responses"]))
             for kind in ("single", "batch"):

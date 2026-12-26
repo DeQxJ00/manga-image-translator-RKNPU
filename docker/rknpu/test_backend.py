@@ -596,6 +596,50 @@ class WebTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_profile(invalid)
 
+    def test_colorizer_default_override_and_missing_model(self):
+        from fastapi import HTTPException
+        from manga_translator.rknpu import settings, resident
+        from manga_translator.rknpu.suwayomi import Profile, translation_profile, validate_profile
+
+        self.assertEqual(Profile().translation().colorizer.colorizer.value, "none")
+        data = {"suwayomi": {"colorizer": "mc2", "ocr": "48px_ctc", "inpainter": "default"}}
+        with patch.object(settings, "available_models", return_value=[]):
+            self.assertEqual(translation_profile(data, "none").colorizer, "none")
+            with self.assertRaises(ValueError):
+                validate_profile(data["suwayomi"])
+            with self.assertRaises(HTTPException) as error:
+                translation_profile({}, "mc2")
+            self.assertEqual(error.exception.status_code, 422)
+        with patch.object(settings, "available_models", return_value=["mc2"]):
+            profile = translation_profile(data)
+            self.assertEqual(profile.translation().colorizer.colorizer.value, "mc2")
+            self.assertFalse(resident.eligible(profile, [(512, 768)] * 3))
+            self.assertEqual(validate_profile({"colorizer": "mc2"})["colorizer"], "mc2")
+            with self.assertRaises(ValueError):
+                validate_profile({"colorizer": "unknown"})
+
+    def test_mc2_respects_shape_alpha_and_overlapping_strips(self):
+        import asyncio
+        from PIL import Image
+        from manga_translator.colorization import rknpu as colorization
+        model = colorization.MangaColorizationV2()
+        with patch.object(colorization, "Session") as session:
+            run = session.return_value.__enter__.return_value.run
+            values = np.broadcast_to(np.array([.6, 0, -.5])[:, None, None], (3, 320, 320))
+            run.return_value = [values.flatten()]
+            for size, calls in [((8192, 1280), 4), ((96, 768), 5), ((123, 57), 2), ((37, 61), 1)]:
+                run.reset_mock()
+                page = Image.new("RGBA", size, (125, 125, 125, 192))
+                result = asyncio.run(model.colorize(page, 320))
+                self.assertEqual(run.call_count, calls)
+                self.assertEqual(run.call_args.args[0].shape, (320, 320, 1))
+                self.assertEqual(result.size, size)
+                self.assertEqual(result.getchannel("A").getextrema(), (192, 192))
+                red, green, blue, _ = result.getpixel((0, 0))
+                self.assertGreater(red, green)
+                self.assertGreater(green, blue)
+                self.assertTrue(all(a == b for a, b in result.getextrema()))
+
     def test_translation_size_rules(self):
         from manga_translator.rknpu.suwayomi import Profile
         p = Profile(pre_scale="waifu2x", pre_max_width=650, pre_min_height=924, max_width=400)
@@ -662,6 +706,12 @@ class WebTests(unittest.TestCase):
                 self.assertEqual(skipped.body, raw)
             translate.return_value = SimpleNamespace(text_regions=[], result=None)
             self.assertEqual(post("/translate/single").body, raw)
+            translate.return_value.img_colorized = Image.new("RGB", (9, 7), "red")
+            with patch.object(settings, "read", return_value={"suwayomi": {"colorizer": "mc2"}}), \
+                    patch.object(settings, "available_models", return_value=["mc2"]):
+                res = post("/translate/single")
+                self.assertEqual(res.headers["X-Suwayomi-Result"], "colorized")
+                self.assertEqual(Image.open(io.BytesIO(res.body)).getpixel((0, 0)), (255, 0, 0))
             translate.return_value = SimpleNamespace(
                 text_regions=[SimpleNamespace(text="a", translation="b")], result=Image.new("RGB", (9, 7)))
             res = post("/translate/single")

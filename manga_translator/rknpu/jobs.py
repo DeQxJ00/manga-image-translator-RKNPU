@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
 from . import chapter, settings
-from .suwayomi import Profile, png
+from .suwayomi import ColorizerForm, png, single_result, translation_profile
 from .web import validate
 from .scheduler import Scheduler
 
@@ -34,6 +34,7 @@ class Job:
         self.status = self.stage = "queued"
         self.completed = 0
         self.priority = 3
+        self.colorizer = "none"
         self.scheduler = self.spill = self.remote = None
         self.stop = threading.Event()
         self.output = None
@@ -70,7 +71,8 @@ class Job:
                 raise CancelledError()
 
     def preview_group(self, profile, lanes):
-        if self.kind != "batch" or self.version != settings.current.get().get("version", 0):
+        if (self.kind != "batch" or self.colorizer != profile.colorizer
+                or self.version != settings.current.get().get("version", 0)):
             return None
         with self.guard:
             if self.stop.is_set() or self.source.closed or self.preview is not None:
@@ -134,10 +136,10 @@ class Job:
             ctx = executor.run(image, profile.translation(image.size), track)
             self.update("saving")
             self.output = tempfile.TemporaryFile(dir=workdir)
-            if any((r.translation or "").strip() and r.translation.strip() != r.text.strip()
-                   for r in ctx.text_regions or []):
-                self.output.write(png(ctx.result))
-                self.mime, self.name = "image/png", "translated.png"
+            status, output = single_result(ctx, profile)
+            if output is not None:
+                self.output.write(png(output))
+                self.mime, self.name = "image/png", status + ".png"
             else:
                 self.output.write(pages[0])
                 self.mime = Image.MIME[image.format]
@@ -196,14 +198,14 @@ def mount(app, executor, workdir):
         job.done = time.monotonic()
         asyncio.get_running_loop().call_later(3600, discard, job.id)
 
-    async def submit(kind, files, priority, archive=None, limit=None):
+    async def submit(kind, files, priority, colorizer, archive=None, limit=None):
         if slots.locked():
             raise HTTPException(429, "异步任务队列已满")
         await slots.acquire()
         job = None
         try:
             data = settings.read()
-            profile = Profile(**data.get("suwayomi", {}))
+            profile = translation_profile(data, colorizer)
             if not settings.configured(data, profile.translator) or (
                     kind == "batch" and profile.translator not in settings.CHAT):
                 raise HTTPException(422, "请先配置兼容的翻译服务")
@@ -223,6 +225,7 @@ def mount(app, executor, workdir):
             job.version = data.get("version", 0)
             job.limit = profile.batch_limit
             job.priority = priority
+            job.colorizer = profile.colorizer
             loop = asyncio.get_running_loop()
             queue.submit(job, data, profile)
         except BaseException:
@@ -235,15 +238,17 @@ def mount(app, executor, workdir):
         return describe(job)
 
     @app.post("/translate/jobs/single", status_code=202)
-    async def single(image: UploadFile, priority: int = Form(3, ge=0, le=3)):
-        return await submit("single", [image], priority)
+    async def single(image: UploadFile, priority: int = Form(3, ge=0, le=3),
+                     colorizer: ColorizerForm = None):
+        return await submit("single", [image], priority, colorizer)
 
     @app.post("/translate/jobs/batch", status_code=202)
     async def batch(images: list[UploadFile] | None = None, archive: UploadFile | None = None,
-                    batch_limit: int | None = Form(None, ge=1), priority: int = Form(3, ge=0, le=3)):
+                    batch_limit: int | None = Form(None, ge=1), priority: int = Form(3, ge=0, le=3),
+                    colorizer: ColorizerForm = None):
         if bool(images) == bool(archive):
             raise HTTPException(422, "请选择 images 或 archive 其中一种")
-        return await submit("batch", images, priority, archive, batch_limit)
+        return await submit("batch", images, priority, colorizer, archive, batch_limit)
 
     @app.get("/translate/jobs")
     async def listing():

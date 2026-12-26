@@ -138,7 +138,7 @@ class BoardExecutor:
 
         async def track(state, finished):
             if not state.startswith("final_ready:"):
-                if engine.turn and state in ("upscaling", "detection", "ocr", "textline_merge", "translating"):
+                if engine.turn and state in ("colorizing", "upscaling", "detection", "ocr", "textline_merge", "translating"):
                     engine.turn.checkpoint()
                 report.progress(state)
                 await progress(state, finished)

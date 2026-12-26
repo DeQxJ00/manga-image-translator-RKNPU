@@ -5,9 +5,9 @@ import logging
 import socket
 from pathlib import Path
 from time import perf_counter
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import Request, UploadFile
+from fastapi import Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from . import settings, upscale
 
 LOG = logging.getLogger("uvicorn.error")
+Colorizer = Literal["none", "mc2"]
+ColorizerForm = Annotated[Colorizer | None, Form(description="none 关闭，mc2 上色，省略沿用 Suwayomi 设置（默认关闭）")]
 Scale = Literal["waifu2x", "manga", "real", "video", "esrgan"]
 
 
@@ -22,6 +24,7 @@ class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     translator: str = "custom_openai"
     target_lang: Literal["CHS", "CHT", "ENG", "JPN", "KOR"] = "CHS"
+    colorizer: Colorizer = "none"
     detector: Literal["default", "ctd", "paddle", "craft"] = "default"
     detection_size: Literal[1024, 1536, 2048, 2560] = 1536
     ocr: Literal["48px", "32px", "48px_ctc"] = "48px"
@@ -80,6 +83,7 @@ class Profile(BaseModel):
                       revert_upscaling=self.restore)
         return Config(
             upscale=up,
+            colorizer=dict(colorizer=self.colorizer, colorization_size=320, denoise_sigma=-1),
             detector=dict(detector=self.detector, detection_size=self.detection_size),
             ocr=dict(ocr=self.ocr),
             translator=dict(translator=self.translator, target_lang=self.target_lang),
@@ -99,8 +103,35 @@ def public(data):
                 chapter_providers=list(settings.CHAT))
 
 
+def require_colorizer(profile):
+    if profile.colorizer == "mc2" and "mc2" not in settings.available_models():
+        raise ValueError("缺少上色模型 models/rknpu/mc2_320.rknn")
+
+
+def translation_profile(data, colorizer=None):
+    values = dict(data.get("suwayomi", {}))
+    if colorizer is not None:
+        values["colorizer"] = colorizer
+    profile = Profile(**values)
+    try:
+        require_colorizer(profile)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return profile
+
+
+def single_result(ctx, profile):
+    if any((r.translation or "").strip() and r.translation.strip() != r.text.strip()
+           for r in ctx.text_regions or []):
+        return "translated", ctx.result
+    if profile.colorizer == "mc2" and ctx.img_colorized is not None:
+        return "colorized", ctx.img_colorized
+    return ("unchanged" if ctx.text_regions else "no-text"), None
+
+
 def validate_profile(payload):
     profile = Profile.model_validate(payload)
+    require_colorizer(profile)
     profile.translation()
     return profile.model_dump()
 
@@ -138,7 +169,7 @@ def mount(app, executor):
         return FileResponse(Path(__file__).resolve().parents[2] / "server/suwayomi.html",
                             headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
 
-    async def convert(req, upload, translate):
+    async def convert(req, upload, translate, colorizer=None):
         started = perf_counter()
         raw = await upload.read()
         image = await to_pil_image(raw)
@@ -150,9 +181,9 @@ def mount(app, executor):
                 return Response(raw, media_type=Image.MIME[image.format], headers=headers)
             return Response(result, media_type="image/png", headers=headers)
 
+        data = settings.read()
+        profile = translation_profile(data, colorizer) if translate else Profile(**data.get("suwayomi", {}))
         try:
-            data = settings.read()
-            profile = Profile(**data.get("suwayomi", {}))
             if translate:
                 if not settings.configured(data, profile.translator):
                     return reply("not-configured")
@@ -161,26 +192,24 @@ def mount(app, executor):
                     ctx = await executor.translate_single(req, data, image, config)
                 else:
                     ctx = await get_ctx(req, config, raw)
-                if not ctx.text_regions:
-                    return reply("no-text")
-                if not any((r.translation or "").strip() and r.translation.strip() != r.text.strip()
-                           for r in ctx.text_regions):
-                    return reply("unchanged")
-                output = ctx.result
+                status, output = single_result(ctx, profile)
+                if output is None:
+                    return reply(status)
             else:
+                status = "upscaled"
                 if not profile.matches_size(*image.size):
                     return reply("skipped-size")
                 # Serialize with translation on the same board worker. No OCR or provider calls.
                 output = await asyncio.get_running_loop().run_in_executor(
                     executor.pool, enlarge, image, profile.upscaler, data, getattr(executor, "residents", None))
-            return reply("translated" if translate else "upscaled", await asyncio.to_thread(png, output))
+            return reply(status, await asyncio.to_thread(png, output))
         except Exception as exc:
             LOG.warning("Suwayomi %s failed (%s), preserving original", req.url.path, type(exc).__name__)
             return reply("fallback")
 
     @app.post("/translate/single", tags=["Suwayomi"], response_class=Response)
-    async def translate(req: Request, image: UploadFile):
-        return await convert(req, image, True)
+    async def translate(req: Request, image: UploadFile, colorizer: ColorizerForm = None):
+        return await convert(req, image, True, colorizer)
 
     @app.post("/upscale", tags=["Suwayomi"], response_class=Response)
     async def upscale_only(req: Request, image: UploadFile):
