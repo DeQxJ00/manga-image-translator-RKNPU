@@ -16,7 +16,7 @@
 
 | 请求 | 处理 |
 |---|---|
-| `POST /translate/single` | 可选放大、检测、OCR、合并、翻译、蒙版、修复和排版。默认使用 Default 1536、48px、OpenAI 兼容服务、简体中文和 LaMa Large |
+| `POST /translate/single` | 可选上色、可选放大、检测、OCR、合并、翻译、蒙版、修复和排版。默认使用 Default 1536、48px、OpenAI 兼容服务、简体中文和 LaMa Large |
 | `POST /upscale` | 仅放大，默认 waifu2x CUnet ×2，不调用翻译服务 |
 
 两个接口都接收 multipart/form-data 的 `image` 文件字段。先在翻译设置中配置服务。选择翻译时，识别出的文本将交给所选服务。使用以下命令在宿主机验证。
@@ -26,7 +26,23 @@ curl -f -D - -F 'image=@input/22.jpg' http://127.0.0.1:8765/translate/single -o 
 curl -f -D - -F 'image=@input/22.jpg' http://127.0.0.1:8765/upscale -o upscaled.png
 ```
 
-仅上传静态 JPEG、PNG 或 WebP，最多 16 MiB、1200 万像素、单边 8192 像素。放大后上限为 1600 万像素。合法图片处理成功时返回 PNG。没有可翻译文本、缺少翻译配置或处理失败时原样返回上传文件。响应头 `X-Suwayomi-Result` 区分 translated、upscaled、no-text、unchanged、not-configured 和 fallback，`X-Elapsed-Ms` 表示服务端耗时。无效或不受支持的上传会返回 4xx。
+仅上传静态 JPEG、PNG 或 WebP，最多 16 MiB、1200 万像素、单边 8192 像素。放大后上限为 1600 万像素。合法图片处理成功时返回 PNG。未开启上色且无有效译文时返回原图。未配置翻译服务或处理失败时返回原图。响应头 `X-Suwayomi-Result` 区分 translated、colorized、upscaled、no-text、unchanged、not-configured 和 fallback，`X-Elapsed-Ms` 表示服务端耗时。无效或不受支持的上传会返回 4xx。
+
+### 漫画上色
+
+在 Suwayomi API 设置页的「漫画上色」中选择 Manga Colorization v2（MC2）。默认关闭。将独立模型 `mc2_320.rknn` 放入宿主机的 `models/rknpu/`，容器内路径为 `/app/models/rknpu/mc2_320.rknn`。缺少文件时页面禁用该选项，显式请求上色返回 422。模型适用于 RK3588，基于原项目 MC2 生成器转换，输入为 320 × 320 灰度图，不需要额外安装 PyTorch 上色权重或 FFDNet。
+
+以下四个翻译接口接受可选 multipart 字段 `colorizer`。省略时沿用服务器设置，`none` 强制关闭，`mc2` 仅为本次请求开启。对同一张图分别缓存彩色和原图结果的客户端，应将上色选项纳入缓存键。`/upscale` 只放大，不上色。
+
+- `/translate/single`、`/translate/jobs/single`
+- `/translate/batch`、`/translate/jobs/batch`
+
+```bash
+curl -f -F 'image=@input/00.jpg' -F colorizer=mc2 http://127.0.0.1:8765/translate/single -o colored.png
+curl -f -F 'archive=@chapter.cbz' -F colorizer=mc2 -F priority=2 http://127.0.0.1:8765/translate/jobs/batch
+```
+
+上色先于放大和检测，按原图亮度和透明度还原尺寸。长宽比超过 2:1 时沿长边分块，最多 8 块，重叠区混合颜色。原有放大及恢复尺寸设置继续生效。单页无文字或译文未变时保留上色图，同步响应头为 `X-Suwayomi-Result: colorized`。开启上色的整话逐页推理，分组翻译和优先级调度保持不变。MC2 的单核或三核融合模式在「模型选择与设置」中共享，默认三核融合。
 
 ### 连续单页
 
@@ -40,7 +56,7 @@ curl -f -D - -F 'image=@input/22.jpg' http://127.0.0.1:8765/upscale -o upscaled.
 
 只预处理后一组，串行模式每次一页，三核模式每次最多三页。译文返回后，三核模式在放大、检测、OCR、合并之间检查并保存中间结果，逐页模式等当前页预处理结束，随后优先修复和排版。每组单独请求翻译，保持页码与 ZIP 顺序。提前处理的像素和蒙版缓存在结果目录的匿名临时文件中，请预留磁盘空间。异步进度中的 `prefetching` 表示正在等待译文并预处理下一组，`prefetched` 表示队列中的任务已提前处理部分或全部首组页面。已完成页数只统计合成结果。
 
-整话接口默认开启三核心整页并行，按原始页码固定分配 NPU 核心，覆盖单模型核心模式。适用于 Default 1536、48px CTC、AOT，放大关闭或使用 waifu2x。冷启动至少 3 页且每组上限至少 3，容器内存上限至少 7 GiB。仅处理放大后不超过 1536×2048、长宽比不超过 2 的竖页或方页，最大一组像素预算 4800 万。其他配置、内存不足或预加载失败则回退到逐页处理。响应头 `X-Page-Mode` 返回 `parallel` 或 `serial`。
+整话接口默认开启三核心整页并行，按原始页码固定分配 NPU 核心，覆盖单模型核心模式。适用于关闭上色的 Default 1536、48px CTC、AOT，放大关闭或使用 waifu2x。冷启动至少 3 页且每组上限至少 3，容器内存上限至少 7 GiB。仅处理放大后不超过 1536×2048、长宽比不超过 2 的竖页或方页，最大一组像素预算 4800 万。其他配置、内存不足或预加载失败则回退到逐页处理。响应头 `X-Page-Mode` 返回 `parallel` 或 `serial`。
 
 常用 RKNN 实例跨组复用，整话合成结束后空闲 60 秒再释放。兼容的整话请求及 waifu2x 放大可复用并重新计时。切换到其他任务、异常退出或服务关闭会提前清理。等待翻译和处理过程中不计空闲时间。
 
@@ -188,7 +204,7 @@ curl -F "image=@22.jpg" -F 'config={"translator":{"translator":"custom_openai","
 | POST /translate/jobs/{id}/cancel | 取消排队任务，运行中的任务在后续进度检查点停止 |
 | DELETE /translate/jobs/{id} | 删除已结束的任务及结果 |
 
-提交成功返回 HTTP 202 和包含 `id` 的 JSON。获得 ID 后即可断开。建议每 2 秒查询一次，直到 `status` 为 `completed`、`failed` 或 `cancelled`。其他状态包括 `queued`、`running`、`paused`、`cancelling`。仅 completed 可以下载。无译文的单页返回原图。
+提交成功返回 HTTP 202 和包含 `id` 的 JSON。获得 ID 后即可断开。建议每 2 秒查询一次，直到 `status` 为 `completed`、`failed` 或 `cancelled`。其他状态包括 `queued`、`running`、`paused`、`cancelling`。仅 completed 可以下载。无译文的单页开启上色时返回上色图，否则返回原图。
 
 ```bash
 base=http://127.0.0.1:8765/translate/jobs

@@ -24,7 +24,9 @@
 
 数字越小越先启动。同级按服务端校验完成后的原始入队顺序 FIFO，调级保留该顺序。每次提交产生独立任务。整话调级作用于整个任务，无法单独提升其中某页。代理可将当前页和预载页单独提交，整话补齐时排除已提交的页，自行维护页码映射。
 
-服务要求 POST 提供 Content-Length。单页支持静态 JPEG、PNG、WebP，最多 16 MiB、1200 万像素、单边 8192 像素。整话 `images` 按提交顺序，ZIP 或 CBZ 按路径自然排序。整话请求大小和解压后的图片总量分别限 128 MiB。`batch_limit` 为正整数，决定每次合并翻译的最大页数，取服务端设置（默认 18）与客户端值的较小者，不限制整话总页数。
+服务要求 POST 提供 Content-Length。单页和整话均支持可选 multipart 字段 `colorizer`，`mc2` 开启上色，`none` 关闭。省略时读取 Suwayomi 设置，默认关闭。单次覆盖不修改设置。不同上色选项应分别缓存，详见[漫画上色](WEB.md#漫画上色)。
+
+单页支持静态 JPEG、PNG、WebP，最多 16 MiB、1200 万像素、单边 8192 像素。整话 `images` 按提交顺序，ZIP 或 CBZ 按路径自然排序。整话请求大小和解压后的图片总量分别限 128 MiB。`batch_limit` 为正整数，决定每次合并翻译的最大页数，取服务端设置（默认 18）与客户端值的较小者，不限制整话总页数。
 
 ```bash
 base=http://127.0.0.1:8765/translate/jobs
@@ -64,7 +66,7 @@ curl -f "$base/$id/result" -o page.bin
 - `status=queued` 时可升降优先级，包括 `stage=prefetched` 的任务。进入 `running` 后继续查询原 ID。
 - `status=paused` 表示整话或单页因更高优先级任务而等待恢复，`preempted=true`。保留阶段和页数，恢复后变回 `running`、`preempted=false`。该布尔值只表示当前状态。
 - 单页 `status=running` 时可能出现 `stage=waiting_render`（译文已返回，等待合成）或 `stage=paused`（同级单页之间短暂让出设备）。此时 `preempted=false`。客户端用 `status` 判断生命周期，允许出现新的阶段名。
-- `cancelling` 仍在收尾。仅 `completed`、`failed`、`cancelled` 是终态。仅 `completed` 可下载。单页没有有效译文时返回原图。整话 ZIP 按顺序包含 `0001.png`、`0002.png` 等文件。
+- `cancelling` 仍在收尾。仅 `completed`、`failed`、`cancelled` 是终态。仅 `completed` 可下载。单页没有有效译文时，开启上色返回上色图，否则返回原图。整话 ZIP 按顺序包含 `0001.png`、`0002.png` 等文件。
 
 ## 单页优化与整话抢占
 

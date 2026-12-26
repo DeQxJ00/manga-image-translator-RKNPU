@@ -56,6 +56,7 @@ Docker 将整个模型目录只读挂载到 `/app/models`。不设置变量时�
 | rknpu/default_2048x1536.rknn、default_1536x2048.rknn | Default 横、竖画布。文件名按宽×高，长边 2048，短边向上补齐到 256 的倍数。其他尺寸使用补边或重叠分块，至少需要其中一个画布 |
 | rknpu/ctd.rknn、aot.rknn | 可选擦除。1024 检测掩码与 256 图块修复 |
 | rknpu/paddle.rknn、craft.rknn | PaddleOCR、CRAFT 文字检测 |
+| rknpu/mc2_320.rknn | 可选，Suwayomi 漫画上色 MC2，默认关闭 |
 | rknpu/balanced256.rknn、packed256.rknn | LaMa Large、LaMa MPE |
 | rknpu/upscale/ 下的 cunet、manga、real、video、sr（.rknn） | 五种放大模型 |
 | rknpu/sd/ | ready-tag、clip、sdenc、sddec、mmunet00 至 mmunet25 的 .rknn 文件，以及 embeddings.npz、vocab.json、merges.txt、selected_tags.csv |

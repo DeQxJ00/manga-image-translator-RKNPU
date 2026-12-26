@@ -65,6 +65,7 @@ fi
 │       ├── ocr48.rknn
 │       ├── ocr48_512x48.rknn
 │       ├── ocr48_1024x48.rknn
+│       ├── mc2_320.rknn            # 可选，Suwayomi 漫画上色
 │       ├── aot.rknn                # Default 修复
 │       ├── balanced256.rknn        # LaMa Large
 │       └── upscale/                # 按需放入放大模型
@@ -139,7 +140,8 @@ bash rknpu.sh run --ocr 48px --erase 22.jpg
 | 文字擦除 | `--erase`。CTD 掩码和分块 AOT 均使用 NPU |
 | Web 和 API 修复 | Default（AOT）、LaMa MPE、LaMa Large、Stable Diffusion（6 或 50 步）。见[模型准备](docker/rknpu/WEB.md#修复模型) |
 | Web 和 API 放大 | [五种超分模型](docker/rknpu/README.md#web-超分辨率放大)，支持独立放大或按尺寸条件在翻译前放大 |
-| 待接入 | Manga OCR、上色 |
+| Suwayomi 漫画上色 | [MC2 · Manga Colorization v2](docker/rknpu/WEB.md#漫画上色)，默认关闭，单页和整话均可开启 |
+| 待接入 | Manga OCR |
 
 OCR 的动态注意力、束搜索和文本整理仍用 CPU。Web 支持 Default、CTD、PaddleOCR 和 CRAFT 检测，也可选择 None 关闭检测，长边可选 1024、1536、2048、2560。超出固定画布时使用重叠分块。预检只检查设备、镜像和模型文件，实际推理才能确认画布与运行库兼容。
 

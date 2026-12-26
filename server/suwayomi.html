@@ -25,10 +25,11 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[ty
 <p id="hint"></p><small>建议先配置阅读时转换（serveConversions）。下载时转换（downloadConversions）会把结果写入下载目录。建议连接超时 PT10S，调用超时 PT5M，SD 50 步可适当延长。</small></section>
 <p>需要后台处理时，在<a href="/settings/jobs">异步任务</a>提交单页或整话，查询进度并下载结果。客户端分别使用 <code>/translate/jobs/single</code> 和 <code>/translate/jobs/batch</code>。两者可选 <code>priority</code>，0 当前阅读、1 预载、2 整话补齐、3 手动或下载后翻译（默认）。排队时可以调整，同级按首次入队顺序启动。</p>
 <section><h2>漫画翻译　<code>/translate/single</code></h2>
-<p>可选放大 → 文字检测 → OCR → 合并 → 翻译 → 蒙版 → 修复 → 排版</p>
+<p>可选上色 → 可选放大 → 文字检测 → OCR → 合并 → 翻译 → 蒙版 → 修复 → 排版</p>
 <small>使用 OpenAI 兼容服务时，连续提交的同步和异步单页可在等待译文时提前处理下一张，最多两张同时在途。每张独立翻译、独立返回。高优先级异步任务可在安全边界暂停低优先级异步整话，完成后自动恢复。</small>
 <div class="endpoint"><b>POST</b><input readonly id="translate" aria-label="翻译地址"><button type="button" data-copy="translate">复制</button></div>
-<div class="grid" id="translation"></div><div id="preConditions" hidden>
+<div class="grid" id="translation"></div>
+<small id="colorHint" hidden>MC2 在放大前预测颜色，保留原图尺寸和线稿。无译文变化时也会返回上色图。开启后整话逐页处理，文字仍按组翻译。仅放大接口不受影响。</small><div id="preConditions" hidden>
 <h3>翻译前放大条件</h3><div class="grid" id="preLimits"></div>
 <small>按原图尺寸判断，包含边界值。留空不限，只判断已填写的维度。未满足条件时直接用原图翻译。此处与下方「仅放大」的条件分别保存。</small>
 </div><p id="notice"></p>
@@ -39,14 +40,15 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #5b9cee}input[ty
 <div class="endpoint"><b>POST</b><input readonly id="upscale" aria-label="放大地址"><button type="button" data-copy="upscale">复制</button></div>
 <div class="grid" id="scale"></div><small>按原图像素判断，包含边界值。留空不限，只判断已填写的维度。不符合条件时直接返回原图。倍率由模型决定。放大后最多 1600 万像素，超过时返回原图。</small></section>
 <section><h2>整话翻译　<code>/translate/batch</code></h2>
-<p>按页码分组 → 每组识别后合并文字翻译 → 逐页修复和排版 → 下载整话 ZIP。沿用上方的翻译与放大设置，需使用 OpenAI 兼容服务。</p>
+<p>按页码分组 → 每组识别后合并文字翻译 → 逐页修复和排版 → 下载整话 ZIP。沿用上方的翻译、上色与放大设置，需使用 OpenAI 兼容服务。</p>
 <div class="endpoint"><b>POST</b><input readonly id="chapter" aria-label="整话翻译地址"><button type="button" data-copy="chapter">复制</button></div>
 <div class="grid"><label>每次合并翻译的页数上限（默认 18 页）<input id="batch_limit" type="number" required min="1" max="100"></label></div>
 <p id="batchExample"></p>
 <small>等待翻译时，可提前放大、检测和识别下一组。译文返回后，三核模式在下一处理步骤前切回，逐页模式在当前页预处理结束后切回，优先修复和排版。异步整话也支持预处理下一个同级且设置兼容的排队整话任务。每次只提交一组文字，不合并不同任务。</small>
 <label><input type="checkbox" id="page_parallel"> 三核心整页并行</label>
+<small id="serialHint" hidden>启用 MC2 时暂用逐页处理。关闭上色后恢复此处的并行设置。</small>
 <small>开启后，三个 NPU 核心各自处理不同页面，优先于单模型核心设置。以首组为例，核心 0 处理第 1、4、7 页，核心 1 处理第 2、5、8 页，核心 2 处理第 3、6、9 页。每组仍合并翻译，按原页序输出。</small>
-<small>适用组合为 Default 1536、48px CTC、Default (AOT)，翻译前放大关闭或使用 waifu2x。首次加载时首组至少 3 页，容器内存至少 7 GiB。模型空闲 60 秒后释放，期间可复用，遇到不兼容的任务会提前释放。</small>
+<small>适用组合为关闭上色、Default 1536、48px CTC、Default (AOT)，翻译前放大关闭或使用 waifu2x。首次加载时首组至少 3 页，容器内存至少 7 GiB。模型空闲 60 秒后释放，期间可复用，遇到不兼容的任务会提前释放。</small>
 <details>
 <summary>三核调度实测与自动回退条件</summary>
 <p><strong>当前使用整页轮转。</strong>每个核心负责分到的整页。文字或修复区域较多的页面耗时更长，其他核心可能提前完成并等待。</p>
@@ -95,10 +97,11 @@ function field(parent,key,title,options,disabled=[]){
 }
 function build(){
  const missing=Object.keys(scales).filter(k=>!data.upscalers.includes(k))
- const absent=['ctd','paddle','craft','lama_large','lama_mpe','sd'].filter(k=>!data.available.includes(k))
+ const absent=['mc2','ctd','paddle','craft','lama_large','lama_mpe','sd'].filter(k=>!data.available.includes(k))
  const tr=(...args)=>field('translation',...args)
  tr('translator','翻译服务',Object.fromEntries(Object.entries(data.labels).map(([k,v])=>[k,v+(data.providers[k].configured?'':' · 未配置')])))
  tr('target_lang','目标语言',{CHS:'简体中文',CHT:'繁体中文',ENG:'英语',JPN:'日语',KOR:'韩语'})
+ tr('colorizer','漫画上色',{none:'关闭（默认）',mc2:'Manga Colorization v2 · NPU'},absent)
  tr('ocr','文字识别',{'48px':'48px','32px':'32px','48px_ctc':'48px CTC'})
  tr('detector','文字检测',{default:'Default · DBNet / ResNet-34',ctd:'CTD',paddle:'PaddleOCR',craft:'CRAFT'},absent)
  tr('detection_size','检测长边',sizes)
@@ -125,6 +128,9 @@ function refresh(){
  const limit=$('batch_limit').valueAsNumber
  $('batchExample').textContent=$('batch_limit').checkValidity()?
   '例如上传 40 页，按当前设置分为 '+Math.ceil(40/limit)+' 组处理，最后返回一个包含全部 40 页的 ZIP。':'请填写 1–100 的整数。'
+ const mc2=$('colorizer').value==='mc2'
+ $('colorHint').hidden=$('serialHint').hidden=!mc2
+ $('page_parallel').disabled=mc2
  const sd=$('inpainter').value==='sd'
  $('sd_steps').parentElement.hidden=!sd
  $('inpainting_size').parentElement.hidden=sd
@@ -221,7 +227,7 @@ for(const btn of document.querySelectorAll('[data-test]'))btn.onclick=async()=>{
  try{
   const r=await fetch('/'+btn.dataset.test,{method:'POST',body:form})
   if(!r.ok)throw Error((await r.json()).detail||'请求失败')
-  const labels={'skipped-size':'原图尺寸不符合条件，已跳过放大并返回原图',translated:'翻译完成',upscaled:'放大完成','not-configured':'服务未配置，已返回原图','no-text':'未找到待翻译文字，已返回原图',unchanged:'无译文变化，已返回原图',fallback:'处理失败，已返回原图，请检查模型和服务'}
+  const labels={'skipped-size':'原图尺寸不符合条件，已跳过放大并返回原图',translated:'翻译完成',colorized:'上色完成，无译文变化',upscaled:'放大完成','not-configured':'服务未配置，已返回原图','no-text':'未找到待翻译文字，已返回原图',unchanged:'无译文变化，已返回原图',fallback:'处理失败，已返回原图，请检查模型和服务'}
   $('srcImg').src=URL.createObjectURL(file)
   $('open').href=$('dstImg').src=URL.createObjectURL(await r.blob())
   await Promise.all([$('srcImg').decode(),$('dstImg').decode()])
